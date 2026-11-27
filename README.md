@@ -336,22 +336,22 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 </details>
 
 <details>
-<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.1.0</code></summary>
+<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.2.0</code></summary>
 
 > 登录各平台账号、拿到凭证，让该平台的模型直接出现在 dsh 的模型选择器里，不用填 API Key。内置 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI（有道）、Raccoon、MiniMax、ZCode、Qoder 等渠道，支持扫码 / 回调 / 设备码多种登录方式，按渠道真实能力查余额与领积分；账号可与 sign-app 共用同一个 GitHub 仓库双向同步（插件里增删账号，手机软件刷新即见，反之亦然），每日签到走云端 Actions。
 >
-> **v0.1.0**：首次收入本仓库。云端同步已覆盖 TRAE / Qoder 中国版 / Loomy / WorkBuddy / LobsterAI 五个渠道，含推送、拉取与删除同步；LobsterAI 完成云端改造——账号经 `scripts/lobsterai_accounts.json` 双向同步，签到走 `lobsterai-checkin.yml`（实测两个账号均领取成功）。
+> **v0.2.0**：LobsterAI 完成云端改造——账号经 `scripts/lobsterai_accounts.json` 与 sign-app 双向同步，签到走云端 `lobsterai-checkin.yml`（实测两个账号均领取成功）。云端同步现覆盖 TRAE / Qoder 中国版 / Loomy / WorkBuddy / LobsterAI 五个渠道，含推送、拉取与删除同步；拉取时按 uid 清理云端已删的账号（uid 解析不出来的保留，避免误删）。
 
 **一条命令安装：**
 
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.1.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.2.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：「插件管理 → 添加插件」粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.1.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.2.0/dsh-account-models-plugin.tgz
 ```
 
 > 与 Our Free Model 可同时开启（本插件 provider 带 `am-` 前缀，不会撞名）。
