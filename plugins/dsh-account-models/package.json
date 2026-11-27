@@ -1,0 +1,58 @@
+{
+  "name": "dsh-account-models",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "模型中转 —— 登录平台账号、拿到凭证，让该平台的模型直接出现在 dsh 模型选择器里。内含 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI 等渠道，支持账号云端双向同步（与 sign-app 共用 GitHub 仓库）与云端定时签到。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jack-kd/dsh-plugins.git"
+  },
+  "homepage": "https://github.com/Jack-kd/dsh-plugins/tree/main/plugins/dsh-account-models",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "cloud",
+    "vendor",
+    "README.md",
+    "dev-guide.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-plugins",
+    "llm-provider",
+    "account-channel",
+    "trae",
+    "loomy",
+    "workbuddy",
+    "qoder",
+    "lobsterai"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/dsh-credentials": "^0.1.2-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.1.2-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1"
+  }
+}

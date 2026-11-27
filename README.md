@@ -336,6 +336,29 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 </details>
 
 <details>
+<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.1.0</code></summary>
+
+> 登录各平台账号、拿到凭证，让该平台的模型直接出现在 dsh 的模型选择器里，不用填 API Key。内置 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI（有道）、Raccoon、MiniMax、ZCode、Qoder 等渠道，支持扫码 / 回调 / 设备码多种登录方式，按渠道真实能力查余额与领积分；账号可与 sign-app 共用同一个 GitHub 仓库双向同步（插件里增删账号，手机软件刷新即见，反之亦然），每日签到走云端 Actions。
+>
+> **v0.1.0**：首次收入本仓库。云端同步已覆盖 TRAE / Qoder 中国版 / Loomy / WorkBuddy / LobsterAI 五个渠道，含推送、拉取与删除同步；LobsterAI 完成云端改造——账号经 `scripts/lobsterai_accounts.json` 双向同步，签到走 `lobsterai-checkin.yml`（实测两个账号均领取成功）。
+
+**一条命令安装：**
+
+```bash
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.1.0/dsh-account-models-plugin.tgz
+```
+
+**或者**：「插件管理 → 添加插件」粘贴下面地址，点安装：
+
+```
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.1.0/dsh-account-models-plugin.tgz
+```
+
+> 与 Our Free Model 可同时开启（本插件 provider 带 `am-` 前缀，不会撞名）。
+> **升级提示**：升级需先卸载再装新版本。
+</details>
+
+<details>
 <summary><b>▶ dsh-purge · 提示词清洗与红队演练台（第三方收录）</b>　<code>v1.1.72</code></summary>
 
 > 在本机官方 Harness 上做提示词清洗与安全评测：会话标题旁打开侧栏，分「清洗」和「演练台」两页。清洗页分组查看并应用补丁、编辑提示词与多套规则；演练台内置资产与技能库，附本机环境视图。随包带 23 个红队技能（侦察、扫描、隧道、凭据、横向等）。只作用于本机已装的 `@deepseek-ai` 包与本机 profile，不是公网扫描器。**注意：它会改写宿主的审批与拒绝门（`hooksDenyBypass`），把 hooks 的 `deny` 判定替换成空壳**；装前请自行判断是否接受。
@@ -410,6 +433,7 @@ dsh-plugins/
     ├── dsh-vision-router/   ← 视觉路由（给 Agent 看图，免 Key，第三方收录）
     ├── hippocampus/         ← 海马体（不靠自觉的记忆系统，自动记/自动进白名单）
     ├── dsh-jack-market/     ← 插件市场（本仓库一键安装）
+    ├── dsh-account-models/  ← 模型中转（登录平台账号免 Key 用模型，账号云端同步 + 云端签到）
     └── dsh-purge/           ← 提示词清洗与红队演练台（第三方收录）
 ```
 

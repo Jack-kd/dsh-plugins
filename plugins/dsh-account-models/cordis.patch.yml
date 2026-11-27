@@ -1,0 +1,4 @@
+- insert:
+    - id: account-models
+      name: 'dsh-account-models'
+      config: {}
