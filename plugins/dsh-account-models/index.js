@@ -6661,10 +6661,24 @@ function parseDoubaoCookie(input) {
   const cookieHeader = ordered.join('; ')
   // 设备指纹：必须从 cookie 稳定派生（同一账号每次请求一致，否则风控）。
   // doubao2api 是随机生成后持久化；这里用 sessionid hash 派生，等价且无需存储。
+  // 设备号派生必须与云端签到脚本（doubao_checkin_multi.py 的 _seeded_digits）逐位一致，
+  // 否则同一账号在插件里和云端是两台设备，签到/风控对不上。
+  // 算法：SHA-256(`salt:sessionid` + 4 字节大端计数器) 逐字节 %10 取 19 位。
   const seed = pairs.sessionid || pairs.sid_tt || 'doubao'
-  const h = createHash('sha256').update(seed).digest()
-  const deviceId = String(BigInt('0x' + h.subarray(0, 8).toString('hex')) % 1000000000000000n)
-  const webId = String(BigInt('0x' + h.subarray(8, 16).toString('hex')) % 10000000000000000000n)
+  const seededDigits = (salt, count) => {
+    const prefix = Buffer.from(`${salt}:${seed}`, 'utf8')
+    let out = ''
+    for (let counter = 0; out.length < count; counter += 1) {
+      const block = createHash('sha256').update(Buffer.concat([prefix, Buffer.from([(counter >>> 24) & 255, (counter >>> 16) & 255, (counter >>> 8) & 255, counter & 255])])).digest()
+      for (const byte of block) {
+        out += String(byte % 10)
+        if (out.length >= count) break
+      }
+    }
+    return out
+  }
+  const deviceId = seededDigits('dbdev', 19)
+  const webId = seededDigits('dbweb', 19)
   // uid：优先多账号字段，回落到 user_id cookie
   const uid = String(pairs.uid_tt ?? pairs.uid_tt_ss ?? pairs.sessionid ?? '')
   return { ok: true, pairs, cookieHeader, deviceId, webId, uid }
@@ -11336,6 +11350,14 @@ const CLOUD_CHANNELS = {
     label: 'LobsterAI',
     logPlatform: 'LobsterAI',
   },
+  // 豆包：cookie 明文完整串（签到脚本靠它 + a_bogus 签名调私有接口）。
+  // uid 从 sessionid 派生，脚本里也能自己算，这里带上是给账号池去重/显示用。
+  doubao: {
+    file: 'scripts/doubao_accounts.json',
+    workflow: '.github/workflows/doubao-checkin.yml',
+    label: '豆包',
+    logPlatform: 'Doubao',
+  },
 }
 
 /** 全新账号要铺进仓库的东西。已存在的一律不覆盖。 */
@@ -11350,6 +11372,10 @@ const CLOUD_SEEDS = [
   { path: '.github/workflows/loomy-checkin.yml', src: 'loomy-checkin.yml', needsWorkflow: true },
   { path: '.github/workflows/workbuddy-checkin.yml', src: 'workbuddy-checkin.yml', needsWorkflow: true },
   { path: '.github/workflows/lobsterai-checkin.yml', src: 'lobsterai-checkin.yml', needsWorkflow: true },
+  { path: 'scripts/doubao_checkin_multi.py', src: 'doubao_checkin_multi.py' },
+  { path: 'scripts/doubao_bdms_sign.mjs', src: 'doubao_bdms_sign.mjs' },
+  { path: 'scripts/doubao-bdms-sdk.js', src: 'doubao-bdms-sdk.js' },
+  { path: '.github/workflows/doubao-checkin.yml', src: 'doubao-checkin.yml', needsWorkflow: true },
 ]
 
 /**
@@ -11700,6 +11726,22 @@ function cloudEntryFromLocal(channelId, bag) {
       uid,
     }
   }
+  // 豆包：凭证是完整 Cookie 串（明文，和脚本共用）。uid 从 cookie 里现算，
+  // 这样粘贴时只存了裸 cookie 也能推云端。签到脚本从 sessionid 确定性派生设备号。
+  if (channelId === 'doubao') {
+    const rawCookie = cloudTextOf(bag, ['cookie', 'cookie_header', 'raw']) || (typeof bag.raw === 'string' ? bag.raw.trim() : '')
+    const pc = parseDoubaoCookie(rawCookie)
+    let uid = cloudTextOf(bag, ['uid', 'user_id', 'userId'])
+    if (uid === '' && pc.ok) uid = pc.uid
+    if (rawCookie === '' || uid === '') return null
+    const nickname = cloudTextOf(bag, ['nickname', 'label', 'name'])
+    return {
+      cookie: rawCookie,
+      uid,
+      label: nickname,
+      nickname,
+    }
+  }
   // WorkBuddy-国内版：与 sign-app 共用同一个云端文件（scripts/workbuddy_accounts.json），
   // 格式必须与软件完全一致 —— 软件上传的是 camelCase（accessToken/refreshToken/uid/
   // domain/enterpriseId/nickname/label），云端脚本 _g() snake 优先、camel 兜底，两种都认。
@@ -11834,6 +11876,19 @@ function cloudCredentialFrom(channelId, entry) {
       keyfrom: cloudTextOf(bag, ['keyfrom', 'latest_keyfrom', 'latestKeyfrom']),
       uuid: cloudTextOf(bag, ['uuid', 'device_id', 'deviceId']),
       expires_at: cloudTextOf(bag, ['expires_at', 'expiresAt']),
+    }
+  }
+  // 豆包：云端只存完整 Cookie 串（明文）+ uid + 昵称。
+  // 拉回来直接就是可用凭证 —— 豆包没有 access/refresh 之分，也不刷新。
+  if (channelId === 'doubao') {
+    const cookie = cloudTextOf(bag, ['cookie', 'cookie_header', 'raw'])
+    if (cookie === '') return null
+    const pc = parseDoubaoCookie(cookie)
+    const uid = cloudTextOf(bag, ['uid', 'user_id', 'userId']) || (pc.ok ? pc.uid : '')
+    return {
+      cookie,
+      uid,
+      nickname: cloudTextOf(bag, ['nickname', 'label']),
     }
   }
   return bag

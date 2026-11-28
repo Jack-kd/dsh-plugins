@@ -336,7 +336,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 </details>
 
 <details>
-<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.4.0</code></summary>
+<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.5.0</code></summary>
 
 > 登录各平台账号、拿到凭证，让该平台的模型直接出现在 dsh 的模型选择器里，不用填 API Key。内置 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI（有道）、Raccoon、MiniMax、ZCode、Qoder 等渠道，支持扫码 / 回调 / 设备码多种登录方式，按渠道真实能力查余额与领积分；账号可与 sign-app 共用同一个 GitHub 仓库双向同步（插件里增删账号，手机软件刷新即见，反之亦然），每日签到走云端 Actions。
 >
@@ -347,14 +347,20 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 > **v0.4.0**：新增 **豆包（Doubao）** 渠道——把网页版登录态当凭证，走私有 `/chat/completion` 协议（移植自 doubao2api，2026-11-28 真实 Cookie 实测对话/SSE 全通）。粘贴浏览器 Cookie 即可登录（支持剪贴板一键导入）；18 个模型从首页 HTML `menu_item_list` 动态解析、跨天刷新；积分余额走 `get_credit_num_optional_tasks`。豆包无 OAuth/设备码接口，无法自动抓取凭证，只能粘贴 Cookie。
 **一条命令安装：**
 
+> **v0.5.0**：豆包接入**云端自动签到**——补上 bdms SDK 的 `a_bogus` 签名（163KB 官方 SDK 在 Node `vm` 沙箱里跑，零依赖），
+签到走 `/alice/ug/campaign/landing/checkin`，工作流 `doubao-checkin.yml` 每天 08:00 UTC 跑。设备指纹按 `sessionid` 确定性派生
+（SHA-256 逐字节取模，19 位），插件与云端算法**逐位一致**，同账号不会因设备漂移被判重复签到。
+实测结论：`710010702` 无法区分「签名错」与「活动未投放」（乱签名/空签名/正确签名同码；只有 cookie 失效才返回 `710012001`），
+故归为「已签到」不告警。
+
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.4.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：「插件管理 → 添加插件」粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.4.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5.0/dsh-account-models-plugin.tgz
 ```
 
 > 与 Our Free Model 可同时开启（本插件 provider 带 `am-` 前缀，不会撞名）。
