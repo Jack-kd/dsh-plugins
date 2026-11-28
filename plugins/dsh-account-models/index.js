@@ -1872,6 +1872,44 @@ const PRESETS = [
       userAgent: 'Trae/0.1.52',
     },
   },
+  /**
+   * 豆包（Doubao）—— 把网页版登录态当凭证，走豆包私有 /chat/completion 协议。
+   *
+   * 与 TRAE 类似是私有协议分支（runDoubaoChat），不走标准 OpenAI adapter。
+   * 凭证 = 从浏览器登录 doubao.com 后复制的完整 Cookie 串（见 parseDoubaoCookie）。
+   * 模型清单从首页 HTML 的 menu_item_list 动态解析（见 discoverDoubaoModels），
+   * 下面是拉不到时的兜底（18 个，2026-11-28 实测）。
+   */
+  {
+    id: 'doubao', name: '豆包', org: '字节', accent: '#00C2FF',
+    baseUrl: 'https://www.doubao.com',
+    wire: 'openai', chatPath: '/chat/completion', modelsPath: '', authStyle: 'cookie', native: true,
+    // 私有协议：build_body + SSE 解析都在 runDoubaoChat，不走标准 fetchChat。
+    privateChat: true,
+    // 积分余额接口（云端签到也用它领任务）
+    balance: true,
+    hint: '浏览器登录 doubao.com，F12→Application→Cookies 复制整段 Cookie 粘贴',
+    models: [
+      'auto', 'doubao-2.1-lite', 'doubao-fast', 'doubao-expert', 'doubao-2.1-pro',
+      'deepseek-v4-flash', 'glm-5.4', 'qwen4-max', 'kimi-k3.1-pro', 'kimi-k3.1-pro-fast',
+      'kimi-k3', 'glm-5.3', 'glm-5.3-flash', 'deepseek-v4-pro',
+      'qwen3.8-max', 'qwen3.8-flash', 'mimo-v2.6-pro', 'mimo-v2.6-flash',
+    ],
+    // model_item_key 映射（私有 key → 对外友好名），与首页 menu_item_list 一致
+    doubaoModelKeys: {
+      'auto': '9', 'doubao-2.1-lite': 'seed-lite-7b', 'doubao-fast': '0',
+      'doubao-expert': '3', 'doubao-2.1-pro': '5',
+      'deepseek-v4-flash': 'person-deepseek-v4-1-flash-261017',
+      'glm-5.4': 'person-glm-5-4', 'qwen4-max': 'person-qwen4-max',
+      'kimi-k3.1-pro': 'person-kimi-k3-1-pro-261111',
+      'kimi-k3.1-pro-fast': 'person-kimi-k3-1-pro-highspeed-261111',
+      'kimi-k3': 'person-kimi-k3-261111', 'glm-5.3': 'person-glm-5-3-261111',
+      'glm-5.3-flash': 'person-glm-5-3-flash-261111',
+      'deepseek-v4-pro': 'person-deepseek-v4-pro-ga-260813',
+      'qwen3.8-max': 'person-qwen3-8-max', 'qwen3.8-flash': 'person-qwen3-8-flash',
+      'mimo-v2.6-pro': 'person-mimo-v2-6-pro', 'mimo-v2.6-flash': 'person-mimo-v2-6-flash',
+    },
+  },
   {
     id: 'loomy', name: 'Loomy', org: '讯飞', accent: '#2F6BFF',
     baseUrl: 'https://loomyad.xunfei.cn/api/v1',
@@ -5064,7 +5102,7 @@ function localDateKey(date, offsetMin) {
 }
 
 // 2026-11-28：qodercn 模型列表按远端目录校正（新增 gmodel_latest/jmodel，校正倍率）
-const PRESET_REVISION = 8
+const PRESET_REVISION = 9
 
 class Store {
   constructor() {
@@ -5660,6 +5698,10 @@ class Store {
       if (typeof caps.cost === 'number' && Number.isFinite(caps.cost)) row.cost = caps.cost
       if (typeof caps.contextWindow === 'number' && Number.isFinite(caps.contextWindow)) {
         row.contextWindow = caps.contextWindow
+      }
+      // 豆包私有协议规格（key/work/modeId 等），聊天时要用来构造 body
+      if (caps.doubaoSpec !== null && typeof caps.doubaoSpec === 'object') {
+        row.doubaoSpec = caps.doubaoSpec
       }
       if (Object.keys(row).length > 0) clean[String(modelId)] = row
     }
@@ -6576,6 +6618,278 @@ function parseSecret(secret) {
 }
 
 /**
+ * ===== 豆包（Doubao）私有协议支持 =====
+ *
+ * 参考 doubao2api（Nu0vo1212/doubao2api），2026-11-28 用真实 Cookie 实测：
+ * cookie 校验 / 积分接口 / 聊天 SSE 流式全部跑通。这里是它的 JS 移植。
+ */
+
+/** 豆包鉴权最小 cookie 集（缺任意一项上游直接 401 / 风控）。 */
+const DOUBAO_REQUIRED_COOKIES = [
+  'sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard',
+  'uid_tt', 'uid_tt_ss', 'ttwid', 'passport_csrf_token',
+]
+const DOUBAO_OPTIONAL_COOKIES = ['d_ticket', 's_v_web_id', 'odin_tt']
+
+/**
+ * 解析粘贴进来的完整 Cookie 串：提取 8 个必需字段 + 拼成固定顺序的 header。
+ * 输入既可能是原始 cookie 串，也可能是 { cookie, uid } 的 JSON（parseSecret 解析后）。
+ * 返回 null = 缺必需字段。
+ */
+function parseDoubaoCookie(input) {
+  let raw = ''
+  if (typeof input === 'string') {
+    raw = input
+  } else if (input && typeof input === 'object') {
+    raw = String(input.cookie ?? input.cookie_header ?? input.raw ?? '')
+  }
+  raw = String(raw).trim()
+  const pairs = {}
+  // cookie 串是 "k=v; k=v"，值里可能有 '='（base64），只按第一个 '=' 切。
+  for (const part of raw.split(';')) {
+    const at = part.indexOf('=')
+    if (at <= 0) continue
+    const k = part.slice(0, at).trim()
+    const v = part.slice(at + 1).trim()
+    if (k !== '' && v !== '') pairs[k] = v
+  }
+  const missing = DOUBAO_REQUIRED_COOKIES.filter(k => !pairs[k])
+  if (missing.length > 0) return { ok: false, missing }
+  const ordered = []
+  for (const k of DOUBAO_REQUIRED_COOKIES) ordered.push(`${k}=${pairs[k]}`)
+  for (const k of DOUBAO_OPTIONAL_COOKIES) if (pairs[k]) ordered.push(`${k}=${pairs[k]}`)
+  const cookieHeader = ordered.join('; ')
+  // 设备指纹：必须从 cookie 稳定派生（同一账号每次请求一致，否则风控）。
+  // doubao2api 是随机生成后持久化；这里用 sessionid hash 派生，等价且无需存储。
+  const seed = pairs.sessionid || pairs.sid_tt || 'doubao'
+  const h = createHash('sha256').update(seed).digest()
+  const deviceId = String(BigInt('0x' + h.subarray(0, 8).toString('hex')) % 1000000000000000n)
+  const webId = String(BigInt('0x' + h.subarray(8, 16).toString('hex')) % 10000000000000000000n)
+  // uid：优先多账号字段，回落到 user_id cookie
+  const uid = String(pairs.uid_tt ?? pairs.uid_tt_ss ?? pairs.sessionid ?? '')
+  return { ok: true, pairs, cookieHeader, deviceId, webId, uid }
+}
+
+/** 豆包固定的版本/设备参数（对齐 doubao2api config 默认值，伪装的 Windows 客户端）。 */
+const DOUBAO_PC_VERSION = '2.38.8'
+const DOUBAO_CHROMIUM_VERSION = '147.0.7727.149'
+const DOUBAO_RUNTIME_VERSION = '3.41.2'
+const DOUBAO_AID = '582478'
+const DOUBAO_BOT_ID = '7338286299411103781'
+const DOUBAO_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${DOUBAO_CHROMIUM_VERSION} Safari/537.36 SamanthaDoubao/${DOUBAO_PC_VERSION}`
+
+/** 豆包友好名 ↔ model_item_key 映射（与渠道配置 doubaoModelKeys 对应）。 */
+const DOUBAO_FRIENDLY = {
+  '9': 'auto', 'seed-lite-7b': 'doubao-2.1-lite', '0': 'doubao-fast',
+  '3': 'doubao-expert', '5': 'doubao-2.1-pro',
+  'person-deepseek-v4-1-flash-261017': 'deepseek-v4-flash',
+  'person-glm-5-4': 'glm-5.4', 'person-qwen4-max': 'qwen4-max',
+  'person-kimi-k3-1-pro-261111': 'kimi-k3.1-pro',
+  'person-kimi-k3-1-pro-highspeed-261111': 'kimi-k3.1-pro-fast',
+  'person-kimi-k3-261111': 'kimi-k3', 'person-glm-5-3-261111': 'glm-5.3',
+  'person-glm-5-3-flash-261111': 'glm-5.3-flash',
+  'person-deepseek-v4-pro-ga-260813': 'deepseek-v4-pro',
+  'person-qwen3-8-max': 'qwen3.8-max', 'person-qwen3-8-flash': 'qwen3.8-flash',
+  'person-mimo-v2-6-pro': 'mimo-v2.6-pro', 'person-mimo-v2-6-flash': 'mimo-v2.6-flash',
+}
+function doubaoFriendlyId(itemKey) { return DOUBAO_FRIENDLY[itemKey] ?? itemKey }
+
+/** 构造设备面 query（积分接口和聊天接口都要带，否则上游回 710010702 系统错误）。 */
+function doubaoBuildQuery(deviceId, webId) {
+  const pairs = [
+    ['aid', DOUBAO_AID], ['real_aid', DOUBAO_AID], ['channel', 'win'],
+    ['chromium_version', DOUBAO_CHROMIUM_VERSION], ['client_platform', 'pc_client'],
+    ['device_id', deviceId], ['device_platform', 'web'], ['doubao_device_platform', 'desktop'],
+    ['doubao_pc_version', DOUBAO_PC_VERSION], ['fp', 'verify_' + deviceId],
+    ['language', 'zh'], ['pc_version', DOUBAO_PC_VERSION], ['pkg_type', 'release_version'],
+    ['region', 'CN'], ['runtime', 'web'], ['runtime_version', DOUBAO_RUNTIME_VERSION],
+    ['samantha_web', '1'], ['sys_region', 'CN'], ['tea_uuid', deviceId],
+    ['tz_name', 'Asia/Shanghai'], ['use-olympus-account', '1'], ['version_code', '20800'],
+    ['web_id', webId], ['web_platform', 'desktop'], ['web_tab_id', randomUUID()],
+  ]
+  return pairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
+}
+
+/** 豆包请求头（伪装 Windows 桌面客户端）。 */
+function doubaoHeaders(cookieHeader) {
+  return {
+    'content-type': 'application/json',
+    'agw-js-conv': 'str',
+    'user-agent': DOUBAO_UA,
+    'accept': '*/*',
+    'accept-encoding': 'identity',
+    'accept-language': 'zh-CN,zh;q=0.9',
+    'origin': 'https://www.doubao.com',
+    'referer': 'https://www.doubao.com/',
+    'cookie': cookieHeader,
+    'priority': 'u=1, i',
+  }
+}
+
+/**
+ * 构造豆包私有 /chat/completion 请求体。照搬 doubao2api 的 build_body，
+ * 逐字段对齐（2026-11-28 用真实 Cookie 实测能回话）。
+ *
+ * @param text       本轮用户输入（dsh 侧已把 system/history 压进 prompt）
+ * @param spec       模型规格 { key, work, modeId, memoryProfile, totalWindow }
+ * @param opts       { conversationId, reasoningEffort, botId, deviceName }
+ */
+function doubaoBuildBody(text, spec, opts) {
+  const deviceId = opts.deviceId
+  const nowMs = Date.now()
+  const localConv = 'local_' + (nowMs * 1000)
+  const messageId = randomUUID()
+  const block = {
+    block_type: 10000,
+    content: {
+      text_block: { text, icon_url: '', icon_url_dark: '', summary: '' },
+      pc_event_block: '',
+    },
+    block_id: randomUUID(),
+    parent_id: '',
+    meta_info: [],
+    append_fields: [],
+  }
+  const deepThink = spec.work ? 10001 : 0
+  const reasoningEffort = String(opts.reasoningEffort ?? '3')
+  const taskParam = {
+    runtime_type: 2, sandbox_auth_type: 1, device_name: opts.deviceName ?? '',
+    folder_name: '', local_app_id: '582478', local_device_id: deviceId, workspace: '',
+  }
+  const initExt = {
+    model_item_key: spec.key,
+    reasoning_effort: reasoningEffort,
+    mode_id: spec.modeId,
+    agent_task_param: JSON.stringify(taskParam),
+  }
+  const option = {
+    create_time_ms: nowMs,
+    answer_with_suggest: false,
+    agent_mode: spec.work ? 1 : 2,
+    need_deep_think: deepThink,
+    unique_key: randomUUID(),
+    start_seq: 0,
+    need_create_conversation: !opts.conversationId,
+    conversation_init_option: { need_ack_conversation: true },
+    sse_recv_event_options: { support_chunk_delta: true },
+    support_lazy_fetch_stream: true,
+    is_old_user: true,
+    message_storage_type: 0,
+    conversation_mode: spec.work ? 2 : 1,
+    conversation_init_ext: initExt,
+    model_config: {
+      model_item_key: spec.key,
+      model_extra_params: {
+        memory_profile: spec.memoryProfile ?? '',
+        total_window_size: spec.totalWindow ?? '',
+      },
+      reasoning_effort: Number(reasoningEffort) || 0,
+    },
+    aggregate_params: {
+      mention_skill_list: '[]', mention_plugin_list: '[]', mention_ext: '[{}]',
+      conversation_mode: String(spec.work ? 2 : 1), mode_id: spec.modeId,
+      model_item_key: spec.key, agent_mode: String(spec.work ? 1 : 2),
+      reasoning_effort: reasoningEffort, provider_id: '',
+    },
+  }
+  const body = {
+    client_meta: {
+      local_conversation_id: localConv,
+      conversation_id: opts.conversationId ?? '',
+      bot_id: opts.botId ?? DOUBAO_BOT_ID,
+      last_section_id: '',
+      last_message_index: null,
+      local_permissions: [
+        { permission_name: 'ACCESS_COARSE_LOCATION', status: 1 },
+        { permission_name: 'ACCESS_FINE_LOCATION', status: 1 },
+        { permission_name: 'ACCESS_BACKGROUND_LOCATION', status: 1 },
+      ],
+    },
+    messages: [{ local_message_id: messageId, content_block: [block], message_status: 0 }],
+  }
+  if (spec.work) {
+    const clientOption = {
+      enable_sandbox: false, os: 'Windows', shared_folder_path: [],
+      agent_workspace: { agent_workspace: '', local_skill_paths: [] },
+      client_env_id: randomUUID(), sandbox_id: 'sandbox-' + randomUUID(), sandbox_auth_type: 1,
+    }
+    const generalTaskParam = {
+      action: 0, thread_local_message_id: [messageId], client_option: clientOption,
+      runtime_type: 2, agent_task_param: taskParam,
+      agent_task_param_change: {
+        runtime_changed: false, device_changed: false, sandbox_auth_type_changed: false,
+      },
+      need_modify_conversation: false,
+      task_input_json: JSON.stringify({
+        agents_md: { files: [], state: 2 }, schema_version: 1,
+        home_dir: '', project_context: {}, localConnectors: [],
+      }),
+    }
+    option.general_task_param = generalTaskParam
+    option.ext = {
+      general_task_param: JSON.stringify(generalTaskParam),
+      use_deep_think: String(deepThink), agent_mode: String(spec.work ? 1 : 2),
+      is_finish: '1', conversation_init_option: '{"need_ack_conversation":true}',
+      commerce_credit_config_enable: '0',
+    }
+  }
+  body.option = option
+  body.user_context = []
+  if (!option.ext) body.ext = { use_deep_think: String(deepThink), is_finish: '1' }
+  return body
+}
+
+/**
+ * 从豆包首页 HTML 里解析模型清单（menu_item_list 是合法 JSON 数组）。
+ * 没有独立模型接口，配置随首页下发 —— 这是 QoderCN 式的"从页面解析"替代方案。
+ */
+function parseDoubaoModels(html) {
+  const key = '"menu_item_list":'
+  const at = html.indexOf(key)
+  if (at < 0) throw new Error('首页 HTML 里没有 menu_item_list')
+  const start = html.indexOf('[', at + key.length)
+  if (start < 0) throw new Error('menu_item_list 不是数组')
+  // 括号匹配（跳过字符串里的方括号），精确切出 JSON 数组
+  let depth = 0, inStr = false, esc = false, end = -1
+  for (let j = start; j < html.length; j++) {
+    const c = html[j]
+    if (inStr) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') inStr = false
+    } else {
+      if (c === '"') inStr = true
+      else if (c === '[') depth++
+      else if (c === ']') { depth--; if (depth === 0) { end = j + 1; break } }
+    }
+  }
+  if (end < 0) throw new Error('menu_item_list 数组未闭合')
+  const arr = JSON.parse(html.slice(start, end))
+  const models = [], caps = {}
+  for (const m of arr) {
+    const itemKey = String(m?.model_item_key ?? '').trim()
+    if (!itemKey) continue
+    // 用友好名（GLM 5.4）当对外 id，显示好看；真实 key 放 caps.doubaoSpec.key
+    const displayName = String(m?.name ?? itemKey).trim()
+    const id = doubaoFriendlyId(itemKey) || itemKey
+    const extra = m?.model_extra_params ?? {}
+    const ctx = Number(extra?.total_window_size ?? 0) || 0
+    const mode = String(m?.default_mode ?? m?.mode_id ?? '3')
+    if (!models.includes(id)) models.push(id)
+    caps[id] = {
+      contextWindow: ctx || undefined, cost: undefined,
+      doubaoSpec: {
+        key: itemKey, work: mode === '3', modeId: mode,
+        memoryProfile: String(extra?.memory_profile ?? ''),
+        totalWindow: String(extra?.total_window_size ?? ''),
+      },
+      displayName,
+    }
+  }
+  return { models, caps, names: arr.map(m => [String(m?.model_item_key ?? ''), String(m?.name ?? '')]) }
+}
+
+/**
  * WorkBuddy 国际版：会话内稳定的 X-Conversation-ID。
  *
  * 照抄 WorkBuddy-Hub（xc3qaq/WorkBuddy-Hub-Android）与 dsh-connect-workbuddy
@@ -6658,6 +6972,33 @@ async function discoverGenericModels(channel, token) {
   return rows
     .map(row => String(row?.id ?? row?.name ?? row?.model_name ?? row?.model_id ?? ''))
     .filter(Boolean)
+}
+
+/**
+ * 豆包：从首页 HTML 动态解析模型清单（没有独立模型接口）。
+ * 用账号 Cookie 请求首页，提取 menu_item_list 的 model_item_key + 上下文窗口。
+ */
+async function discoverDoubaoModels(channel, cred) {
+  const pc = parseDoubaoCookie(cred)
+  if (!pc.ok) throw new Error('豆包 Cookie 缺字段: ' + pc.missing.join(', '))
+  let response = await fastFetch('https://www.doubao.com/', {
+    method: 'GET',
+    headers: { cookie: pc.cookieHeader, 'user-agent': DOUBAO_UA, accept: 'text/html' },
+  })
+  // 豆包首页会 302（登录态下的重定向），fastFetch 不自动跟随，手动跟一次
+  if (response.status >= 300 && response.status < 400 && response.headers?.location) {
+    const loc = String(response.headers.location)
+    const nextUrl = loc.startsWith('http') ? loc : new URL(loc, 'https://www.doubao.com/').toString()
+    response = await fastFetch(nextUrl, {
+      method: 'GET',
+      headers: { cookie: pc.cookieHeader, 'user-agent': DOUBAO_UA, accept: 'text/html' },
+    })
+  }
+  if (!response.ok) throw new Error(`豆包首页 HTTP ${response.status}`)
+  const html = await response.text()
+  const parsed = parseDoubaoModels(html)
+  if (parsed.models.length === 0) throw new Error('豆包首页没解析到模型')
+  return { models: parsed.models, caps: parsed.caps, names: parsed.names }
 }
 
 /**
@@ -7514,6 +7855,9 @@ const CHANNEL_FEATURES = {
   // （余额 get-user-resource 在 billing 域 www.codebuddy.cn，签到 daily-checkin 在
   // chat 域 copilot.tencent.com），2026-11-18 实测两端点都 200。
   buddy: { balance: true, claim: true },
+  // 豆包：积分余额走 get_credit_num_optional_tasks（实测可查）；
+  // 领取任务接口还没逆向出来，先不开 claim/status，避免摆点了必报错的按钮。
+  doubao: { balance: true },
 }
 
 const MINIMAX_SIGNIN_STATUS = { upcoming: 1, claimable: 2, claimed: 3, disabled: 4 }
@@ -8414,9 +8758,44 @@ function credentialExpiryOf(secret) {
   return 0
 }
 
+/** 豆包积分余额：POST 积分面板接口，取 data.credit_info.total_credit_num。 */
+async function fetchDoubaoCredits(cred) {
+  const pc = parseDoubaoCookie(cred)
+  if (!pc.ok) throw new Error('豆包 Cookie 缺字段: ' + pc.missing.join(', '))
+  const query = doubaoBuildQuery(pc.deviceId, pc.webId)
+  const url = `https://www.doubao.com/commerce/benefit_supply/credit/get_credit_num_optional_tasks?${query}`
+  const response = await fastFetch(url, {
+    method: 'POST',
+    headers: { ...doubaoHeaders(pc.cookieHeader), accept: 'application/json, text/plain, */*' },
+    body: JSON.stringify({ need_tasks: true }),
+    timeoutMs: 20000,
+  })
+  const text = await response.text()
+  if (!response.ok) throw new Error(`豆包积分 HTTP ${response.status}: ${text.slice(0, 120)}`)
+  let payload
+  try { payload = JSON.parse(text) } catch { throw new Error('豆包积分响应不是 JSON') }
+  const code = payload?.code
+  if (code !== undefined && code !== null && Number(code) !== 0) {
+    throw new Error(`豆包积分报错 ${code}: ${payload?.msg ?? payload?.message ?? ''}`)
+  }
+  const data = payload?.data ?? {}
+  const total = Number(data?.credit_info?.total_credit_num ?? 0)
+  const pending = Number(data?.pending_task_cnt ?? 0)
+  return {
+    supported: true,
+    total,
+    used: 0,
+    remaining: total,
+    unit: '积分',
+    pendingTasks: pending,
+    packages: pending > 0 ? [{ name: `待领取积分任务 ×${pending}`, limit: 0, count: pending }] : [],
+  }
+}
+
 async function fetchCredits(channel, secret) {
   const cred = parseSecret(secret)
   if (channel.id === 'trae') return fetchTraeCredits(cred)
+  if (channel.id === 'doubao') return fetchDoubaoCredits(cred)
   if (channel.id === 'lobsterai') return fetchLobsteraiCredits(channel, cred)
   if (channel.id === 'minimax') return fetchMinimaxCredits(channel, cred)
   if (channel.id === 'loomy') return fetchLoomyCredits(channel, cred)
@@ -8631,10 +9010,12 @@ async function discoverMinimaxModels(channel, cred) {
 
 async function discoverModelsWithCaps(channel, secret) {
   const cred = parseSecret(secret)
-  if (cred.access_token === '') return { models: [], caps: {} }
+  // 豆包用 Cookie 凭证（没有 access_token 字段），单独放行
+  if (cred.access_token === '' && channel.id !== 'doubao') return { models: [], caps: {} }
   if (channel.id === 'trae') return discoverTraeModels(channel, cred)
   if (channel.id === 'lobsterai') return discoverLobsteraiModels(channel, cred)
   if (channel.id === 'qodercn') return discoverQoderCnModels(channel, cred)
+  if (channel.id === 'doubao') return discoverDoubaoModels(channel, cred)
   if (channel.id === 'raccoon') return discoverRaccoonModels(channel, cred)
   if (channel.id === 'buddy' || channel.id === 'workbuddy') return discoverWorkbuddyModels(channel, cred)
   if (channel.id === 'minimax') return discoverMinimaxModels(channel, cred)
@@ -9094,6 +9475,221 @@ function normalizeSoloToolChoice(body) {
     }
   }
   delete body.tool_choice
+}
+
+/** 把 dsh 的 messages（content blocks）压成豆包要的单段文本（照搬 doubao2api）。 */
+function doubaoMessagesToPrompt(messages) {
+  const items = Array.isArray(messages) ? messages.filter(m => m && typeof m === 'object') : []
+  if (items.length === 0) return ''
+  const textOf = m => {
+    const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content ?? '') }]
+    return blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
+  }
+  const systemParts = []
+  const dialogue = []
+  for (const m of items) {
+    const role = String(m.role ?? 'user')
+    const text = textOf(m).trim()
+    if (text === '') continue
+    if (role === 'system' || role === 'developer') systemParts.push(text)
+    else dialogue.push({ role: role === 'assistant' ? 'assistant' : 'user', text })
+  }
+  if (dialogue.length === 0) return systemParts.join('\n')
+  let lastUser = -1
+  for (let i = dialogue.length - 1; i >= 0; i--) if (dialogue[i].role === 'user') { lastUser = i; break }
+  if (lastUser < 0) lastUser = dialogue.length - 1
+  const lastText = dialogue[lastUser].text
+  const history = dialogue.slice(0, lastUser)
+  const lines = []
+  if (systemParts.length > 0) lines.push('系统：' + systemParts.join('\n'))
+  for (const h of history) lines.push((h.role === 'user' ? '用户' : '助手') + '：' + h.text)
+  lines.push('用户：' + lastText)
+  return lines.join('\n')
+}
+
+/** 从 caps 里取豆包模型规格；没有就用对话模式默认。 */
+function doubaoSpecOf(channel, model, caps) {
+  const hit = caps?.[model]?.doubaoSpec
+  if (hit && hit.key) return hit
+  const map = channel?.doubaoModelKeys ?? {}
+  const key = map[model] ?? model
+  // 工作模式 key 一般以 person- 开头或是数字模式；对话模式 0/3
+  const work = key !== '0' && key !== '3'
+  return {
+    key, work, modeId: work ? '3' : '1',
+    memoryProfile: work ? '300k_230' : '', totalWindow: work ? '300000' : '',
+  }
+}
+
+/** 从豆包 content_block 里抽正文/思考片段（照搬 doubao2api 的 _text_from_blocks）。 */
+function doubaoTextFromBlocks(blocks) {
+  const out = []
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (!b || typeof b !== 'object') continue
+    // 常见形状：{ text_block: { text } } 或 { block_type, content: { text_block: { text } } }
+    const t = b?.text_block?.text ?? b?.content?.text_block?.text ?? b?.text
+    if (typeof t === 'string' && t !== '') out.push(t)
+  }
+  return out
+}
+
+/**
+ * 一轮豆包对话：构造私有 body → POST /chat/completion → 解析私有 SSE → 内核 chunk。
+ * 协议照搬 doubao2api，2026-11-28 用真实 Cookie 实测通。
+ */
+async function* runDoubaoChat({ options, channel, model, cred, signal, store }) {
+  const pc = parseDoubaoCookie(cred)
+  if (!pc.ok) {
+    yield finishError('豆包 Cookie 缺字段：' + pc.missing.join(', ') + '，请重新粘贴', 'NO_CREDENTIAL')
+    return
+  }
+  const prompt = doubaoMessagesToPrompt(options.messages)
+  const caps = store?.state?.modelCaps?.[channel.id] ?? {}
+  const spec = doubaoSpecOf(channel, model, caps)
+  const body = doubaoBuildBody(prompt, spec, {
+    conversationId: '', reasoningEffort: options.reasoningEffort ?? '3',
+    botId: DOUBAO_BOT_ID, deviceId: pc.deviceId,
+  })
+  const query = doubaoBuildQuery(pc.deviceId, pc.webId)
+  const url = `${channel.baseUrl}/chat/completion?${query}`
+  const payload = JSON.stringify(body)
+
+  let response
+  try {
+    response = await fastFetch(url, {
+      method: 'POST', headers: doubaoHeaders(pc.cookieHeader), body: payload, signal,
+    })
+  } catch (error) {
+    yield finishError(`请求失败：${describeError(error)}`, 'TRANSPORT')
+    return
+  }
+  if (!response.ok || !response.body) {
+    const detail = await response.text().catch(() => '')
+    yield finishError(`豆包上游 ${response.status}：${detail.slice(0, 300)}`, `HTTP_${response.status}`)
+    return
+  }
+
+  let nextIndex = 0, textIndex = -1, reasoningIndex = -1, textAcc = '', reasoningAcc = ''
+  let finishReason = '', usage = null
+  let lastReasoning = ''
+  const handleEvent = async function* (eventName, raw) {
+    let data
+    try { data = JSON.parse(raw || '{}') } catch { return }
+    if (eventName === 'SSE_HEARTBEAT' || eventName === 'STREAM_TIMEOUT_CONTROL') return
+    if (eventName === 'SSE_ACK') {
+      // 只记下会话 id（本轮不复用多轮，压平 prompt 已带上下文）
+      return
+    }
+    if (eventName === 'STREAM_MSG_NOTIFY') {
+      const content = data?.content ?? {}
+      for (const piece of doubaoTextFromBlocks(content?.content_block)) {
+        if (textIndex < 0) {
+          textIndex = nextIndex++
+          yield { type: 'block-start', index: textIndex, blockType: 'text' }
+        }
+        textAcc += piece
+        yield { type: 'text-delta', index: textIndex, text: piece }
+      }
+      return
+    }
+    if (eventName === 'CHUNK_DELTA') {
+      const text = String(data?.text ?? '')
+      if (text !== '') {
+        if (textIndex < 0) {
+          textIndex = nextIndex++
+          yield { type: 'block-start', index: textIndex, blockType: 'text' }
+        }
+        textAcc += text
+        yield { type: 'text-delta', index: textIndex, text }
+      }
+      return
+    }
+    if (eventName === 'STREAM_CHUNK') {
+      for (const op of Array.isArray(data?.patch_op) ? data.patch_op : []) {
+        const target = Number(op?.patch_object ?? -1)
+        const value = op?.patch_value ?? {}
+        if (target === 1) {
+          for (const piece of doubaoTextFromBlocks(value?.content_block)) {
+            if (textIndex < 0) {
+              textIndex = nextIndex++
+              yield { type: 'block-start', index: textIndex, blockType: 'text' }
+            }
+            textAcc += piece
+            yield { type: 'text-delta', index: textIndex, text: piece }
+          }
+          return
+        }
+        if (target === 50) {
+          const ext = value?.ext ?? {}
+          if (ext?.is_finish === '1' || ext?.is_finish === 1) finishReason = 'stop'
+        }
+      }
+      return
+    }
+    if (eventName === 'SSE_REPLY_END') {
+      if (data?.end_type === 3) finishReason = 'stop'
+      return
+    }
+    if (eventName === 'STREAM_ERROR' || eventName === 'gateway-error') {
+      const code = data?.error_code ?? data?.code ?? null
+      const msg = String(data?.error_msg ?? data?.message ?? '豆包流错误')
+      const err = new Error(msg)
+      err.doubaoCode = Number(code) || 0
+      throw err
+    }
+  }
+
+  try {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = '', eventName = '', eventData = ''
+    while (true) {
+      let idleTimer
+      const idle = new Promise((_, reject) => {
+        idleTimer = setTimeout(() => reject(new Error('豆包上游 60 秒没有新数据')), 60000)
+      })
+      let value, done = false
+      try { ({ value, done } = await Promise.race([reader.read(), idle])) }
+      finally { clearTimeout(idleTimer) }
+      if (done === true) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const raw of lines) {
+        const line = raw.replace(/\r$/, '')
+        if (line === '') {
+          if (eventName !== '') yield* handleEvent(eventName, eventData)
+          eventName = ''; eventData = ''
+          continue
+        }
+        if (line.startsWith(':')) continue
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        else if (line.startsWith('data:')) {
+          const piece = line.slice(5).replace(/^ /, '')
+          eventData = eventData === '' ? piece : eventData + '\n' + piece
+        }
+      }
+    }
+    if (eventName !== '') yield* handleEvent(eventName, eventData)
+    try { await reader.cancel() } catch { /* 已结束 */ }
+  } catch (error) {
+    const partial = []
+    if (textIndex >= 0) partial.push({ type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } })
+    for (const c of partial) yield c
+    if (signal?.aborted === true) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted', code: 'ABORTED' } } }
+      return
+    }
+    const code = Number(error?.doubaoCode) || 0
+    const text = String(error?.message ?? error)
+    // 风控 / 登录失效归成 QUOTA_EXCEEDED 触发换号（码随版本变，先按关键字兜底）
+    const isQuota = code === 710012000 || code === 710022004 || /auth|风控|验证|失效|余额|quota/i.test(text)
+    yield finishError(`豆包流失败：${describeError(error)}`, isQuota ? 'QUOTA_EXCEEDED' : 'STREAM')
+    return
+  }
+
+  if (textIndex >= 0) yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+  yield { type: 'finish', reason: { kind: 'stop', ...(finishReason ? { upstreamFinish: finishReason } : {}) } }
 }
 
 /** 一轮 TRAE 对话：发请求并把 SOLO 的 SSE 转成内核 chunk。 */
@@ -9837,6 +10433,14 @@ class AccountAdapter {
           }
         } finally {
           trace?.end()
+        }
+        return
+      }
+
+      // 豆包走私有 /chat/completion 协议（build_body + 私有 SSE），不是标准接口。
+      if (channel.id === 'doubao') {
+        for await (const chunk of runDoubaoChat({ options, channel, model, cred: parseSecret(secret), signal: options.signal, store })) {
+          yield chunk
         }
         return
       }

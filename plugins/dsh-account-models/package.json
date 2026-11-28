@@ -1,6 +1,6 @@
 {
   "name": "dsh-account-models",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "模型中转 —— 登录平台账号、拿到凭证，让该平台的模型直接出现在 dsh 模型选择器里。内含 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI 等渠道，支持账号云端双向同步（与 sign-app 共用 GitHub 仓库）与云端定时签到。",
