@@ -27,13 +27,13 @@ DSH 内核的 `llm.registerAdapter` 是**结构化校验**（调 adapter 的方�
 **一条命令：**
 
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.2.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.3.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：插件管理 →「添加插件」→ 粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.2.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.3.0/dsh-account-models-plugin.tgz
 ```
 
 > 升级需先卸载再装新版本（当前版本安装后不自动更新）。

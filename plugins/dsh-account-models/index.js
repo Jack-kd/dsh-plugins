@@ -1451,20 +1451,27 @@ const PRESET_MODEL_CAPS = {
     'mmodel': { vision: true, cost: 0.2, contextWindow: 1000000 },
   },
   qodercn: {
-    'auto': { vision: true, cost: 0.5, contextWindow: 200000 },
-    'qmodel_38max': { vision: true, cost: 0.2, contextWindow: 1000000 },
-    'qfmodel': { vision: true, cost: 0, contextWindow: 1000000 },
-    'qmodel_latest': { vision: true, cost: 0.1, contextWindow: 1000000 },
-    'qmodel': { vision: true, cost: 0.04, contextWindow: 1000000 },
-    'q37fmodel': { vision: true, cost: 0.1, contextWindow: 1000000 },
+    // 2026-11-28 实测：调 /algo/api/v2/model/list?Encode=1（WASM 签名）拿远端 chat 目录，
+    // 13 条显示名/倍率与官方客户端逐条一致。旧表倍率曾漂移（auto 0.5→实测 0.3、
+    // qmodel_latest 0.1→0.4、kmodel_latest 1.4→1.0），已按远端校正。
+    // qmodel/q37fmodel/gm51model 不在远端目录但实测仍可对话，保留（倍率沿用旧值）。
+    'auto': { vision: true, cost: 0.3, contextWindow: 200000 },
+    'qmodel_latest': { vision: true, cost: 0.4, contextWindow: 1000000 },  // Qwen4-Max
+    'qmodel_38max': { vision: true, cost: 0.5, contextWindow: 1000000 },
+    'qfmodel': { vision: true, cost: 0.1, contextWindow: 1000000 },
     'dmodel': { vision: true, cost: 0.5, contextWindow: 1000000 },
     'dfmodel': { vision: true, cost: 0.1, contextWindow: 1000000 },
+    'gmodel_latest': { vision: true, cost: 0.8, contextWindow: 1000000 },  // GLM-5.4（远端新增）
     'gmodel': { vision: true, cost: 0.8, contextWindow: 1000000 },
     'gfmodel': { vision: true, cost: 0.1, contextWindow: 1000000 },
-    'gm51model': { vision: true, cost: 0.6, contextWindow: 1000000 },
-    'kmodel_latest': { vision: true, cost: 1.4, contextWindow: 1000000 },
+    'kmodel_latest': { vision: true, cost: 1.0, contextWindow: 1000000 },
     'kmodel': { vision: true, cost: 0.8, contextWindow: 1000000 },
-    'mmodel': { cost: 0.2, contextWindow: 200000 },
+    'jmodel': { vision: true, cost: 0.3, contextWindow: 1000000 },        // Step-5-Preview（远端新增）
+    'mmodel': { vision: true, cost: 0.1, contextWindow: 1000000 },        // MiniMax-M3.1-Flash
+    // 远端已下架但实测仍可对话，保留：
+    'qmodel': { vision: true, cost: 0.04, contextWindow: 1000000 },
+    'q37fmodel': { vision: true, cost: 0.1, contextWindow: 1000000 },
+    'gm51model': { vision: true, cost: 0.6, contextWindow: 1000000 },
   },
   lobsterai: {
     'kimi-k3': { vision: true, cost: 1.35 },
@@ -1813,16 +1820,19 @@ const PRESETS = [
     id: 'qodercn', name: 'Qoder 中国版', org: '阿里系', accent: '#7A6CF0',
     // 对话端点不是标准接口，走 WASM 加密信封（实测中国版可正常对话）。
     encryptedInfer: true,
-    // 该平台没有模型列表接口（清单是客户端硬编码表），
-    // 所以不参与「拉取模型」，也不会记成刷新失败。
-    staticModels: true,
+    // 2026-11-28：找到 WASM 签名的私有模型目录端点
+    //   GET /algo/api/v2/model/list?Encode=1（见 discoverQoderCnModels）
+    // 实测返回 13 条且与官方客户端逐条一致，所以改为动态拉取、纳入跨天刷新。
+    // 不再 staticModels；下面 models 是拉不到时的兜底清单。
     // 对话走 gateway 子域（实测 200）；openapi 只用于设备码登录。
     baseUrl: 'https://gateway.qoder.com.cn',
     wire: 'openai', chatPath: '', modelsPath: '', authStyle: 'bearer', native: false,
     models: [
-      'auto', 'qmodel_38max', 'qfmodel', 'qmodel_latest', 'qmodel', 'q37fmodel',
-      'dmodel', 'dfmodel', 'gmodel', 'gfmodel', 'gm51model', 'kmodel_latest',
-      'kmodel', 'mmodel',
+      // 2026-11-28 按远端 /algo/api/v2/model/list 校正：新增 gmodel_latest(GLM-5.4)、jmodel(Step-5)。
+      // qmodel/q37fmodel/gm51model 远端已下架但实测仍能对话，保留。
+      'auto', 'qmodel_latest', 'qmodel_38max', 'qfmodel', 'dmodel', 'dfmodel',
+      'gmodel_latest', 'gmodel', 'gfmodel', 'kmodel_latest', 'kmodel', 'jmodel', 'mmodel',
+      'qmodel', 'q37fmodel', 'gm51model',
     ],
     hint: 'qoder.com.cn 登录后取 access_token',
     oauth: {
@@ -5053,7 +5063,8 @@ function localDateKey(date, offsetMin) {
   return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`
 }
 
-const PRESET_REVISION = 7
+// 2026-11-28：qodercn 模型列表按远端目录校正（新增 gmodel_latest/jmodel，校正倍率）
+const PRESET_REVISION = 8
 
 class Store {
   constructor() {
@@ -5131,6 +5142,13 @@ class Store {
       ) {
         // 删掉旧配置，让 normalizeChannel 回落到预设。
         delete channel.oauth
+      }
+
+      // 2026-11-28：qodercn 找到 WASM 签名模型目录端点，改为动态拉取。
+      // normalizeChannel 里 staticModels 用的是 `c.staticModels || preset.staticModels`，
+      // 老安装 state 里存着 true，光改预设清不掉，这里显式纠正一次。
+      if (channel.id === 'qodercn' && channel.staticModels === true) {
+        channel.staticModels = false
       }
 
       const preset = PRESETS.find(p => p.id === channel.id)
@@ -6640,6 +6658,88 @@ async function discoverGenericModels(channel, token) {
   return rows
     .map(row => String(row?.id ?? row?.name ?? row?.model_name ?? row?.model_id ?? ''))
     .filter(Boolean)
+}
+
+/**
+ * Qoder 中国版：动态拉取模型目录。
+ *
+ * CN 没有公开的 /v1/models，但有 WASM 签名的私有端点：
+ *   GET https://gateway.qoder.com.cn/algo/api/v2/model/list?Encode=1
+ * 鉴权是 WASM 生成的 18 个 COSY 头（普通 Bearer 会被拒），响应是明文 JSON
+ * `{ chat: [模型...], ... }`，取 chat 场景。协议见 /tmp/gitee_ofm/src/qoder-catalog.ts。
+ *
+ * 2026-11-28 实测：返回 13 条，与官方客户端模型选择器逐条一致。
+ * 注意 WASM 的 prepareRequest 在本胶水里**只生成 headers**，url/body 读出来是空
+ * （null pointer），所以这里自己拼 URL（host + /algo + path），只用它的 headers。
+ */
+async function discoverQoderCnModels(channel, cred) {
+  const uid = String(cred.uid ?? cred.user_id ?? '')
+  if (uid === '') throw new Error('QoderCN 拉取模型需要 uid（credential 里没有）')
+  const g = await qoderGlue()
+  const fields = await qoderRuntimeAuthFields(cred)
+  const host = 'gateway.qoder.com.cn'
+  const path = '/api/v2/model/list?Encode=1'
+  const userInfo = JSON.stringify({
+    uid,
+    encrypt_user_info: fields.encrypt_user_info,
+    key: fields.key,
+    organization_id: cred.organization_id ?? '',
+    organization_tags: cred.organization_tags ?? [],
+    data_policy_agreed: cred.data_policy_agreed === true,
+  })
+  const context = g.callPointer(stack => {
+    const m = g.writeString(String(cred.machine_id ?? '')); const mL = g.lastLength()
+    const v = g.writeString('1.1.49'); const vL = g.lastLength()
+    const i = g.writeString(userInfo); const iL = g.lastLength()
+    const meta = JSON.stringify({
+      client_type: '5', business_product: 'cli', business_type: 'agent', scene: 'assistant',
+    })
+    const mt = g.writeString(meta); const mtL = g.lastLength()
+    g.exports.qodercontext_new(stack, m, mL, v, vL, i, iL, mt, mtL)
+  })
+  let headers
+  try {
+    const result = g.callPointer(stack => {
+      const ep = g.writeString(host); const epL = g.lastLength()
+      const pt = g.writeString(path); const ptL = g.lastLength()
+      const md = g.writeString('GET'); const mdL = g.lastLength()
+      const mo = g.writeString('auth'); const moL = g.lastLength()
+      g.exports.qodercontext_prepareRequest(stack, context, ep, epL, pt, ptL, md, mdL, mo, moL, 0, 0, 0, 0)
+    })
+    headers = {}
+    const hm = g.takeObject(g.exports.requestresult_headers(result))
+    if (hm instanceof Map) for (const [k, v] of hm) headers[String(k)] = String(v)
+    if (!headers.Authorization && !headers.authorization) throw new Error('WASM 没生成 Authorization 头')
+  } finally {
+    // 该 WASM 的 export 名在胶水里是 __wbg_qodercontext_free；没有就跳过（进程级泄漏影响很小）
+    try { g.exports.__wbg_qodercontext_free?.(context) } catch { /* no-op */ }
+  }
+  const response = await fastFetch(`https://${host}/algo${path}`, { headers, method: 'GET' })
+  if (!response.ok) throw new Error(`QoderCN 模型目录 HTTP ${response.status}`)
+  const text = await response.text()
+  let json
+  try { json = JSON.parse(text) } catch { throw new Error('QoderCN 模型目录不是合法 JSON') }
+  const rows = Array.isArray(json?.chat) ? json.chat : []
+  if (rows.length === 0) throw new Error('QoderCN 模型目录 chat 场景为空')
+  // 远端已下架但实测仍可对话的 3 个，补回去（用户要求保留）
+  const legacy = ['qmodel', 'q37fmodel', 'gm51model']
+  const ids = rows.map(r => String(r?.key ?? r?.model_key ?? '')).filter(Boolean)
+  for (const k of legacy) if (!ids.includes(k)) ids.push(k)
+  const caps = {}
+  for (const r of rows) {
+    const k = String(r?.key ?? r?.model_key ?? '')
+    if (k === '') continue
+    caps[k] = {
+      vision: r.is_vl === true,
+      cost: typeof r.price_factor === 'number' ? r.price_factor : undefined,
+      contextWindow: Number(r.max_input_tokens ?? 0) || undefined,
+    }
+  }
+  // legacy 3 个不在远端目录，setCaps 整块替换会冲掉它们的预设倍率，这里补回
+  caps.qmodel = { vision: true, cost: 0.04, contextWindow: 1000000 }
+  caps.q37fmodel = { vision: true, cost: 0.1, contextWindow: 1000000 }
+  caps.gm51model = { vision: true, cost: 0.6, contextWindow: 1000000 }
+  return { models: ids, caps }
 }
 
 /** TRAE：批量查询，body 与请求头都是平台私有的。 */
@@ -8534,6 +8634,7 @@ async function discoverModelsWithCaps(channel, secret) {
   if (cred.access_token === '') return { models: [], caps: {} }
   if (channel.id === 'trae') return discoverTraeModels(channel, cred)
   if (channel.id === 'lobsterai') return discoverLobsteraiModels(channel, cred)
+  if (channel.id === 'qodercn') return discoverQoderCnModels(channel, cred)
   if (channel.id === 'raccoon') return discoverRaccoonModels(channel, cred)
   if (channel.id === 'buddy' || channel.id === 'workbuddy') return discoverWorkbuddyModels(channel, cred)
   if (channel.id === 'minimax') return discoverMinimaxModels(channel, cred)
