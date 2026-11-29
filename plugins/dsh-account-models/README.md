@@ -27,13 +27,13 @@ DSH 内核的 `llm.registerAdapter` 是**结构化校验**（调 adapter 的方�
 **一条命令：**
 
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：插件管理 →「添加插件」→ 粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.0/dsh-account-models-plugin.tgz
 ```
 
 > 升级需先卸载再装新版本（当前版本安装后不自动更新）。
@@ -55,6 +55,8 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6
 | TRAE（字节） | `trae-api-cn.mchost.guru` | SOLO 私有协议 | **可直接用**（已内置对话适配） |
 | 豆包（字节） | `www.doubao.com` | 私有 `/chat/completion` | **可直接用**（粘贴 Cookie，已内置对话适配） |
 | 中国移动云盘（灵犀） | `ai.yun.139.com` | 私有 `chat/v2/add` | **可直接用**（粘贴 Basic 凭据，已内置对话适配） |
+
+> **v0.7.0**：豆包 / 中国移动云盘接入云端账号同步（与定时云签软件共用账号文件）。修复云端拉取门槛（豆包 Cookie 串 / 云盘 Basic 串此前无 `access_token` 会被判失败）。mcloud 上游无签到接口，只同步账号。
 | Cline | `api.cline.bot` | OpenAI 兼容 | **可直接用** |
 | Loomy（讯飞） | `loomyad.xunfei.cn/api/v1` | 私有 | 需专用适配器 |
 | Raccoon（商汤） | `xiaohuanxiong.com` | 私有 | 需专用适配器 |

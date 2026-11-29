@@ -11734,6 +11734,14 @@ const CLOUD_CHANNELS = {
     label: '豆包',
     logPlatform: 'Doubao',
   },
+  // 中国移动云盘：凭证 = Basic 整串（明文），uid 用手机号。上游无签到/积分接口，
+  // 这里接入只为账号双向同步（软件拉账号用于模型网关），workflow 字段占位不触发签到。
+  mcloud: {
+    file: 'scripts/mcloud_accounts.json',
+    workflow: '.github/workflows/mcloud-checkin.yml',
+    label: '中国移动云盘',
+    logPlatform: 'Mcloud',
+  },
 }
 
 /** 全新账号要铺进仓库的东西。已存在的一律不覆盖。 */
@@ -12118,6 +12126,21 @@ function cloudEntryFromLocal(channelId, bag) {
       nickname,
     }
   }
+  // 中国移动云盘：凭证是 Basic 整串（明文，和软件/脚本共用）。uid 用手机号
+  // （令牌会过期换新，手机号才是稳定身份）。
+  if (channelId === 'mcloud') {
+    const rawBasic = cloudTextOf(bag, ['authorization', 'access_token', 'token', 'raw'])
+    const pc = parseMcloudCredential(rawBasic)
+    if (rawBasic === '' || !pc.ok) return null
+    const uid = pc.account
+    const nickname = cloudTextOf(bag, ['nickname', 'label', 'name'])
+    return {
+      authorization: rawBasic,
+      uid,
+      label: nickname,
+      nickname,
+    }
+  }
   // WorkBuddy-国内版：与 sign-app 共用同一个云端文件（scripts/workbuddy_accounts.json），
   // 格式必须与软件完全一致 —— 软件上传的是 camelCase（accessToken/refreshToken/uid/
   // domain/enterpriseId/nickname/label），云端脚本 _g() snake 优先、camel 兜底，两种都认。
@@ -12267,6 +12290,20 @@ function cloudCredentialFrom(channelId, entry) {
       nickname: cloudTextOf(bag, ['nickname', 'label']),
     }
   }
+  // 中国移动云盘：云端存 Basic 整串 + 手机号 uid。access_token 也写一份，
+  // 兼容云端拉取门槛与 mcloudPhoneFromBasic 的字段读取。
+  if (channelId === 'mcloud') {
+    const auth = cloudTextOf(bag, ['authorization', 'access_token', 'token', 'raw'])
+    const pc = parseMcloudCredential(auth)
+    if (auth === '' || !pc.ok) return null
+    const uid = cloudTextOf(bag, ['uid', 'user_id', 'userId']) || pc.account
+    return {
+      authorization: auth,
+      access_token: auth,
+      uid,
+      nickname: cloudTextOf(bag, ['nickname', 'label']),
+    }
+  }
   return bag
 }
 
@@ -12329,6 +12366,17 @@ async function cloudBootstrap(token, owner, repo, branch, hasWorkflow) {
  * 认得同一个人的判据是 uid（走 identityOf，跟手动添加账号完全一致），
  * 所以「云端已经有的账号」不会在本地被重复添加一份。
  */
+/**
+ * 取某渠道"主凭证字段"——cloudPullChannel 的有效性门槛与 profile 参数统一走这里。
+ * 大部分渠道是 access_token；豆包是完整 cookie 串；中国移动云盘是 Basic 整串。
+ */
+function cloudCredentialTokenOf(channelId, credential) {
+  if (!credential || typeof credential !== 'object') return ''
+  if (channelId === 'doubao') return cloudTextOf(credential, ['cookie', 'cookie_header', 'raw'])
+  if (channelId === 'mcloud') return cloudTextOf(credential, ['authorization', 'access_token', 'token', 'raw'])
+  return cloudTextOf(credential, ['access_token', 'accessToken'])
+}
+
 async function cloudPullChannel(store, ctx, logger, channelId) {
   const empty = { added: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, error: '' }
   const entryCfg = cloudEntryOf(channelId)
@@ -12358,7 +12406,7 @@ async function cloudPullChannel(store, ctx, logger, channelId) {
       continue
     }
     const credential = cloudCredentialFrom(channelId, raw)
-    if (credential.access_token === '') {
+    if (credential === null || cloudCredentialTokenOf(channelId, credential) === '') {
       out.failed += 1
       continue
     }
@@ -12389,7 +12437,7 @@ async function cloudPullChannel(store, ctx, logger, channelId) {
       }
     }
     const cloudName = cloudTextOf(raw, ['nickname', 'label', 'name'])
-    const profile = (await fetchAccountProfile(channel, credential.access_token)) ?? {}
+    const profile = (await fetchAccountProfile(channel, cloudCredentialTokenOf(channelId, credential))) ?? {}
     // 名字优先用插件规则现场解析；云端昵称只当联网失败时的后备。
     const computed = buildAccountNickname(channel, credential, {
       ...(cloudName !== '' ? { nickname: cloudName } : {}),
