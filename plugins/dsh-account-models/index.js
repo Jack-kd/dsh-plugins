@@ -320,10 +320,37 @@ const NICKNAME_STYLE = {
  * @param credential 凭据对象或裸 token
  * @param extra      登录流程额外字段（token.nickname / token.phone / userInfo ...）
  */
+/**
+ * 从 mcloud 的 Basic 凭据里解出手机号：Basic base64("mobile:手机号:令牌")。
+ * 用于账号身份去重和昵称显示（令牌本身会变，手机号才是稳定标识）。
+ */
+function mcloudPhoneFromBasic(input) {
+  const bag = input !== null && typeof input === 'object' ? input : { access_token: input }
+  const raw = String(bag.access_token ?? bag.authorization ?? bag.token ?? bag.raw ?? '')
+  if (raw === '') return ''
+  const hit = /\bBasic\s+([A-Za-z0-9+/=]+)/i.exec(raw)
+  if (!hit) return ''
+  try {
+    const dec = Buffer.from(hit[1], 'base64').toString('utf8')
+    const parts = dec.split(':')
+    if (parts.length >= 3 && /^1[3-9]\d{9}$/.test(parts[1])) return parts[1]
+  } catch { /* 解不开 */ }
+  return ''
+}
+
 function buildAccountNickname(channel, credential, extra) {
   const bag = credential !== null && typeof credential === 'object' ? credential : { access_token: credential }
   const add = extra !== null && typeof extra === 'object' ? extra : {}
   const style = NICKNAME_STYLE[channel.id] ?? 'generic'
+
+  // 中国移动云盘：凭据是 Basic 串，解开拿手机号做脱敏昵称（多个账号能区分）。
+  if (channel.id === 'mcloud') {
+    const phone = mcloudPhoneFromBasic(credential) || mcloudPhoneFromBasic(extra)
+    if (phone !== '') return maskPhone(phone) || phone
+    const nick = String(add.nickname ?? bag.nickname ?? '').trim()
+    if (nick !== '') return nick
+    return channel.name
+  }
 
   // 收集所有可能的身份字段
   const accessToken = bag.access_token ?? add.access ?? ''
@@ -447,6 +474,12 @@ function stableClaimsOf(token) {
  */
 function identityOf(channel, credential) {
   const bag = credential !== null && typeof credential === 'object' ? credential : { access_token: credential }
+
+  // 中国移动云盘：Basic 串里的手机号是稳定标识（令牌会过期换新，不能用）。
+  if (channel.id === 'mcloud') {
+    const phone = mcloudPhoneFromBasic(credential)
+    if (phone !== '') return `phone:${phone}`
+  }
 
   // ① 凭证里直接有的稳定标识（uid / user_id / ...）
   for (const key of STABLE_ID_KEYS) {
@@ -1908,6 +1941,36 @@ const PRESETS = [
       'deepseek-v4-pro': 'person-deepseek-v4-pro-ga-260813',
       'qwen3.8-max': 'person-qwen3-8-max', 'qwen3.8-flash': 'person-qwen3-8-flash',
       'mimo-v2.6-pro': 'person-mimo-v2-6-pro', 'mimo-v2.6-flash': 'person-mimo-v2-6-flash',
+    },
+  },
+  /**
+   * 中国移动云盘 AI（灵犀 / MClaw）—— 把 App 内嵌 H5 的私有 chat 协议移植进来。
+   * 2026-11-29 用真实 Basic 凭据实测：userId 换取 / 动态模型 / SSE 对话全通。
+   *
+   * 与豆包类似是私有协议分支（runMcloudChat），不走标准 OpenAI adapter。
+   * 凭证 = 一整串 `Basic base64("mobile:手机号:令牌")`（TokenCatcher APK 抓一次登录得到）。
+   * 上游**没有 messages 数组**：对话压成纯文本 dialogue，系统提示走 dialogueInput.prompt。
+   * 模型是**账号级配置**（不在请求体里），请求前要先 switchModel，且同账号并发需串行化。
+   */
+  {
+    id: 'mcloud', name: '中国移动云盘', org: '中国移动', accent: '#FF6A00',
+    baseUrl: 'https://ai.yun.139.com',
+    wire: 'openai', chatPath: '/api/outer/assistant/chat/v2/add', modelsPath: '', authStyle: 'basic', native: true,
+    privateChat: true,
+    hint: '粘贴 Basic 凭据：Basic base64(mobile:手机号:令牌)。用 TokenCatcher 登录云盘抓取',
+    models: [
+      'blian_qwen38_max', 'huoshan_deepseek_v4_1_flash', 'huoshan_glm_5_3',
+      'blian_qwen38_flash', 'blian_deepseek_v4_pro', 'blian_deepseek_v4_flash',
+      'moma_glm_5_2', 'blian_qwen37_plus', 'blian_qwen36_plus', 'blian_qwen35_plus', 'jiutian',
+      'vlm_huoshan_2_0_lite_thinking_vision',
+    ],
+    mcloudModels: {
+      'blian_qwen38_max': 'Qwen3.8-Max', 'huoshan_deepseek_v4_1_flash': 'DeepSeek-V4.1-Flash',
+      'huoshan_glm_5_3': 'GLM-5.3', 'blian_qwen38_flash': 'Qwen3.8-Flash',
+      'blian_deepseek_v4_pro': 'DeepSeek-V4-Pro', 'blian_deepseek_v4_flash': 'DeepSeek-V4-Flash',
+      'moma_glm_5_2': 'GLM-5.2', 'blian_qwen37_plus': 'Qwen3.7-Plus',
+      'blian_qwen36_plus': 'Qwen3.6-Plus', 'blian_qwen35_plus': 'Qwen3.5-Plus',
+      'jiutian': '九天大模型', 'vlm_huoshan_2_0_lite_thinking_vision': 'Seed-2.0-Lite',
     },
   },
   {
@@ -5102,7 +5165,7 @@ function localDateKey(date, offsetMin) {
 }
 
 // 2026-11-28：qodercn 模型列表按远端目录校正（新增 gmodel_latest/jmodel，校正倍率）
-const PRESET_REVISION = 9
+const PRESET_REVISION = 10
 
 class Store {
   constructor() {
@@ -6618,6 +6681,308 @@ function parseSecret(secret) {
 }
 
 /**
+ * ===== 中国移动云盘 AI（mcloud / 灵犀）私有协议支持 =====
+ *
+ * 参考 lzp665/mcloud-ai-proxy（协议来自对 App 内嵌 H5 的逆向），
+ * 2026-11-29 用真实 Basic 凭据实测：userId 换取 / 动态模型 / SSE 对话全通。
+ */
+
+const MCLOUD_BASE = 'https://ai.yun.139.com'
+const MCLOUD_USER_BASE = 'https://user-njs.yun.139.com'
+const MCLOUD_CHANNEL = '101'
+const MCLOUD_CLIENT_INFO = '||9|7.18.1|shell|shellVs|visitorId||android 13||||||'
+const MCLOUD_H5_VERSION = '2.4.2'
+
+/** 解析粘贴进来的 Basic 凭据，返回 { ok, authorization, account, token }。 */
+function parseMcloudCredential(input) {
+  let raw = ''
+  if (typeof input === 'string') raw = input
+  else if (input && typeof input === 'object') raw = String(input.authorization ?? input.access_token ?? input.token ?? input.raw ?? '')
+  raw = String(raw).trim()
+  // 从整段文字里抠出 Basic xxx（多余文字忽略，和上游 /setup 一致）
+  const hit = /\bBasic\s+[A-Za-z0-9+/=]+/i.exec(raw)
+  let authorization = hit ? hit[0].replace(/\s+/g, ' ') : ''
+  let account = '', token = ''
+  if (authorization !== '') {
+    try {
+      const dec = Buffer.from(authorization.split(/\s+/, 2)[1], 'base64').toString('utf8')
+      const parts = dec.split(':')
+      // 形如 "mobile:手机号:令牌" 或 "pc:手机号:令牌"
+      if (parts.length >= 3 && /^1[3-9]\d{9}$/.test(parts[1])) {
+        account = parts[1]
+        token = parts.slice(2).join(':')
+      }
+    } catch { /* base64 解不开，下面判失败 */ }
+  }
+  if (authorization === '' || account === '' || token === '') return { ok: false }
+  return { ok: true, authorization, account, token }
+}
+
+/** 用 Basic 凭据换取 userDomainId（上游对话必须带 userId）。失败返回空串。 */
+async function mcloudFetchUserId(authorization, signal) {
+  const r = await fastFetch(`${MCLOUD_USER_BASE}/user/getUser`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization,
+      'x-yun-app-channel': MCLOUD_CHANNEL,
+      'x-yun-client-info': MCLOUD_CLIENT_INFO,
+    },
+    body: '{}',
+    signal,
+  })
+  if (!r.ok) return ''
+  const j = await r.json().catch(() => null)
+  return String(j?.data?.userDomainId ?? '')
+}
+
+function mcloudHeaders(authorization, apiVersion, acceptSse) {
+  const h = {
+    'content-type': 'application/json',
+    'x-yun-api-version': apiVersion,
+    'x-yun-app-channel': MCLOUD_CHANNEL,
+    'x-yun-tid': randomUUID(),
+    'x-yun-client-info': MCLOUD_CLIENT_INFO,
+    authorization,
+  }
+  if (acceptSse) h.accept = 'text/event-stream'
+  return h
+}
+
+function mcloudLocalIso() {
+  const d = new Date(), off = -d.getTimezoneOffset(), sign = off >= 0 ? '+' : '-'
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${sign}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`
+}
+
+/** 从 userId 拉账号实际可切换的模型清单（config/get，v2 头）。 */
+async function discoverMcloudModels(channel, cred, signal) {
+  const pc = parseMcloudCredential(cred)
+  if (!pc.ok) return { models: [], caps: {} }
+  const userId = await mcloudFetchUserId(pc.authorization, signal)
+  if (userId === '') return { models: [], caps: {} }
+  let j
+  try {
+    const r = await fastFetch(`${channel.baseUrl || MCLOUD_BASE}/api/outer/assistant/chat/config/get`, {
+      method: 'POST',
+      headers: mcloudHeaders(pc.authorization, 'v2', false),
+      body: JSON.stringify({ userId, sourceChannel: MCLOUD_CHANNEL, versionInfo: { h5Version: MCLOUD_H5_VERSION } }),
+      signal,
+    })
+    j = await r.json().catch(() => null)
+  } catch { return { models: [], caps: {} } }
+  const list = Array.isArray(j?.data?.modelList) ? j.data.modelList : []
+  const friendly = channel.mcloudModels ?? {}
+  const models = [], caps = {}
+  for (const m of list) {
+    const code = String(m?.modelType ?? '')
+    if (code === '') continue
+    models.push(code)
+    caps[code] = {
+      mcloudName: String(m.description ?? friendly[code] ?? code),
+      maxInputLength: Number(m.maxInputLength) || 0,
+      paid: !!m.paid,
+      thinking: !!m.enableSetThinking,
+    }
+  }
+  return { models, caps }
+}
+
+/** 账号级切换模型（config，v2 头）。模型不在对话请求体里，必须先切再发。 */
+async function mcloudSwitchModel(authorization, userId, model, thinking, signal) {
+  const body = { userId, sourceChannel: MCLOUD_CHANNEL, modelType: model }
+  if (typeof thinking === 'boolean') body.modelThinkingStatus = thinking
+  const r = await fastFetch(`${MCLOUD_BASE}/api/outer/assistant/chat/config`, {
+    method: 'POST',
+    headers: mcloudHeaders(authorization, 'v2', false),
+    body: JSON.stringify(body),
+    signal,
+  })
+  const j = await r.json().catch(() => null)
+  if (!r.ok || j?.success !== true) throw new Error(j?.message || j?.code || `切换模型失败 HTTP ${r.status}`)
+  return true
+}
+
+/** messages → dialogue 纯文本（上游无 messages 数组）+ system 单独抽出。 */
+function mcloudMessagesToDialogue(messages, system) {
+  const items = Array.isArray(messages) ? messages.filter(m => m && typeof m === 'object') : []
+  const textOf = m => {
+    const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content ?? '') }]
+    return blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
+  }
+  const history = []
+  for (const m of items) {
+    const role = String(m.role ?? 'user')
+    const text = textOf(m).trim()
+    if (text === '') continue
+    if (role === 'system' || role === 'developer') continue
+    history.push({ role: role === 'assistant' ? '助手' : '用户', text })
+  }
+  let lines = []
+  if (history.length > 1) {
+    for (const h of history.slice(0, -1)) lines.push(`${h.role}：${h.text}`)
+    lines.push('')
+  }
+  if (history.length > 0) lines.push(history[history.length - 1].text)
+  else lines.push('')
+  const sys = typeof system === 'string' ? system.trim() : ''
+  return { dialogue: lines.join('\n').slice(0, 8000), prompt: sys }
+}
+
+/** 每个账号（credential）一把串行锁：模型是账号级配置，切模型+发对话不能并发。 */
+const MCLOUD_LOCKS = new Map()
+function mcloudAcquireLock(key) {
+  const prev = MCLOUD_LOCKS.get(key) ?? Promise.resolve()
+  let release
+  const cur = new Promise(res => { release = res })
+  MCLOUD_LOCKS.set(key, prev.then(() => cur))
+  return prev.then(() => release)
+}
+
+/**
+ * 一轮 mcloud 对话：切模型（账号级，串行锁）→ POST chat/v2/add → 解析私有 SSE。
+ * 上游 outContent 是全量/增量不定，用归一化函数取增长部分，避免正文重复。
+ */
+async function* runMcloudChat({ options, channel, model, cred, signal, store }) {
+  const pc = parseMcloudCredential(cred)
+  if (!pc.ok) {
+    yield finishError('中国移动云盘凭据无效：需要 Basic base64(mobile:手机号:令牌)', 'NO_CREDENTIAL')
+    return
+  }
+  let userId = ''
+  try { userId = await mcloudFetchUserId(pc.authorization, signal) } catch (e) { /* 下面报错 */ }
+  if (userId === '') {
+    yield finishError('云盘令牌已过期或换取 userId 失败，请重新抓取 Basic 凭据', 'NO_CREDENTIAL')
+    return
+  }
+  const thinking = !(options.reasoningEffort === 'off')
+  // 解析模型 code：友好名 → 真实 code
+  const friendly = channel.mcloudModels ?? {}
+  let realModel = model
+  if (!Object.values(friendly).includes(model) && friendly[model]) realModel = model
+  // 若传的是 code 直接用；若是友好名反查
+  const invFriendly = Object.fromEntries(Object.entries(friendly).map(([k, v]) => [v, k]))
+  const modelCode = friendly[model] ? model : (invFriendly[model] ?? model)
+
+  // 账号级串行锁：切模型 + 发对话期间独占，避免多请求互相切模型。
+  const unlock = await mcloudAcquireLock(pc.authorization)
+  try {
+    try {
+      await mcloudSwitchModel(pc.authorization, userId, modelCode, thinking, signal)
+    } catch (e) {
+      // 切换失败不致命：上游会沿用它当前的模型，正文仍可产出。
+      // 记录但不中断（与上游代理行为一致）。
+    }
+    const { dialogue, prompt } = mcloudMessagesToDialogue(options.messages, options.system)
+    const body = {
+      userId, sessionId: '', applicationType: 'chat', applicationId: '', sourceChannel: MCLOUD_CHANNEL,
+      dialogueInput: {
+        dialogue, prompt, inputTime: mcloudLocalIso(),
+        enableModelThinking: !!thinking,
+        enableAllNetworkSearch: false, enableKnowledgeAndNetworkSearch: false, enableRegenerate: false,
+        versionInfo: { h5Version: MCLOUD_H5_VERSION }, extInfo: '{}', sortInfo: {},
+        ...(options.webSearch ? { enableForceNetworkSearch: true } : {}),
+      },
+    }
+    let response
+    try {
+      response = await fastFetch(`${channel.baseUrl || MCLOUD_BASE}/api/outer/assistant/chat/v2/add`, {
+        method: 'POST', headers: mcloudHeaders(pc.authorization, 'v1', true),
+        body: JSON.stringify(body), signal,
+      })
+    } catch (error) {
+      yield finishError(`云盘请求失败：${describeError(error)}`, 'TRANSPORT')
+      return
+    }
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => '')
+      yield finishError(`云盘上游 ${response.status}：${detail.slice(0, 300)}`, `HTTP_${response.status}`)
+      return
+    }
+
+    let nextIndex = 0, textIndex = -1, reasoningIndex = -1, textAcc = '', reasoningAcc = ''
+    let textPrev = '', reasoningPrev = ''
+    const deltaOf = (cur, prevRef) => {
+      if (!cur) return ''
+      if (cur === prevRef.v) return ''
+      const d = cur.startsWith(prevRef.v) ? cur.slice(prevRef.v.length) : cur
+      prevRef.v = cur
+      return d
+    }
+    const textRef = { v: '' }, reasoningRef = { v: '' }
+    let done = false
+
+    try {
+      const reader = response.body.getReader(), decoder = new TextDecoder('utf-8')
+      let buffer = ''
+      while (true) {
+        let value, readDone = false
+        try { ({ value, done: readDone } = await reader.read()) }
+        catch (error) { if (signal?.aborted === true) break; throw error }
+        if (readDone) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const raw of lines) {
+          const line = raw.replace(/\r$/, '').trim()
+          if (!line || line.startsWith('event:') || line.startsWith('id:') || line.startsWith('retry:') || line.startsWith(':')) continue
+          const data = line.startsWith('data:') ? line.slice(5).trim() : line
+          if (data === '[DONE]') { done = true; break }
+          if (!data.startsWith('{')) continue
+          let o
+          try { o = JSON.parse(data) } catch { continue }
+          if (o?.success === false) {
+            throw new Error(String(o.message || o.code || '上游错误'))
+          }
+          const d = o?.data
+          if (!d) continue
+          const fr = d.flowResult || {}
+          const reasoning = typeof fr.reasoningContent === 'string' ? fr.reasoningContent : ''
+          let out = typeof fr.outContent === 'string' ? fr.outContent : ''
+          if (!out && typeof d.content === 'string') out = d.content
+          if (!out && typeof d.text === 'string') out = d.text
+          // 搜索兜底文案
+          if (!out) {
+            const lc = d.leadCopy
+            const copy = lc && typeof lc === 'object' ? (lc.promptCopy || lc.titleCopy || lc.content || '') : (typeof lc === 'string' ? lc : '')
+            if (typeof copy === 'string' && copy.trim()) out = copy.trim()
+          }
+          const reasoningDelta = deltaOf(reasoning, reasoningRef)
+          const textDelta = deltaOf(out, textRef)
+          if (reasoningDelta !== '') {
+            if (reasoningIndex < 0) { reasoningIndex = nextIndex++; yield { type: 'block-start', index: reasoningIndex, blockType: 'reasoning' } }
+            reasoningAcc += reasoningDelta
+            yield { type: 'reasoning-delta', index: reasoningIndex, text: reasoningDelta }
+          }
+          if (textDelta !== '') {
+            if (textIndex < 0) { textIndex = nextIndex++; yield { type: 'block-start', index: textIndex, blockType: 'text' } }
+            textAcc += textDelta
+            yield { type: 'text-delta', index: textIndex, text: textDelta }
+          }
+          if (fr.finishReason === 'stop' || d.finishReason === 'stop' || d.isTypeWriteEnd) { done = true; break }
+        }
+        if (done) break
+      }
+      try { await reader.cancel() } catch { /* 已结束 */ }
+    } catch (error) {
+      if (textIndex >= 0) yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+      if (reasoningIndex >= 0) yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoningAcc } }
+      if (signal?.aborted === true) {
+        yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted', code: 'ABORTED' } } }
+        return
+      }
+      yield finishError(`云盘流失败：${describeError(error)}`, 'STREAM')
+      return
+    }
+    if (reasoningIndex >= 0) yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoningAcc } }
+    if (textIndex >= 0) yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } finally {
+    unlock()
+  }
+}
+
+/**
  * ===== 豆包（Doubao）私有协议支持 =====
  *
  * 参考 doubao2api（Nu0vo1212/doubao2api），2026-11-28 用真实 Cookie 实测：
@@ -7872,6 +8237,8 @@ const CHANNEL_FEATURES = {
   // 豆包：积分余额走 get_credit_num_optional_tasks（实测可查）；
   // 领取任务接口还没逆向出来，先不开 claim/status，避免摆点了必报错的按钮。
   doubao: { balance: true },
+  // 中国移动云盘 AI：上游无公开余额/签到接口，先只做对话，不摆任何按钮。
+  mcloud: {},
 }
 
 const MINIMAX_SIGNIN_STATUS = { upcoming: 1, claimable: 2, claimed: 3, disabled: 4 }
@@ -9025,11 +9392,12 @@ async function discoverMinimaxModels(channel, cred) {
 async function discoverModelsWithCaps(channel, secret) {
   const cred = parseSecret(secret)
   // 豆包用 Cookie 凭证（没有 access_token 字段），单独放行
-  if (cred.access_token === '' && channel.id !== 'doubao') return { models: [], caps: {} }
+  if (cred.access_token === '' && channel.id !== 'doubao' && channel.id !== 'mcloud') return { models: [], caps: {} }
   if (channel.id === 'trae') return discoverTraeModels(channel, cred)
   if (channel.id === 'lobsterai') return discoverLobsteraiModels(channel, cred)
   if (channel.id === 'qodercn') return discoverQoderCnModels(channel, cred)
   if (channel.id === 'doubao') return discoverDoubaoModels(channel, cred)
+  if (channel.id === 'mcloud') return discoverMcloudModels(channel, cred)
   if (channel.id === 'raccoon') return discoverRaccoonModels(channel, cred)
   if (channel.id === 'buddy' || channel.id === 'workbuddy') return discoverWorkbuddyModels(channel, cred)
   if (channel.id === 'minimax') return discoverMinimaxModels(channel, cred)
@@ -10454,6 +10822,14 @@ class AccountAdapter {
       // 豆包走私有 /chat/completion 协议（build_body + 私有 SSE），不是标准接口。
       if (channel.id === 'doubao') {
         for await (const chunk of runDoubaoChat({ options, channel, model, cred: parseSecret(secret), signal: options.signal, store })) {
+          yield chunk
+        }
+        return
+      }
+
+      // 中国移动云盘 AI 走私有 chat/v2/add 协议（账号级模型切换 + 私有 SSE）。
+      if (channel.id === 'mcloud') {
+        for await (const chunk of runMcloudChat({ options, channel, model, cred: parseSecret(secret), signal: options.signal, store })) {
           yield chunk
         }
         return

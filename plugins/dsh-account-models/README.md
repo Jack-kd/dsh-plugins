@@ -27,20 +27,20 @@ DSH 内核的 `llm.registerAdapter` 是**结构化校验**（调 adapter 的方�
 **一条命令：**
 
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：插件管理 →「添加插件」→ 粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6.0/dsh-account-models-plugin.tgz
 ```
 
 > 升级需先卸载再装新版本（当前版本安装后不自动更新）。
 
 ## 内置渠道
 
-首次启动会把下面 14 个渠道铺进列表，端点、路径与模型清单取自 `our-free-model`
+首次启动会把下面 15 个渠道铺进列表，端点、路径与模型清单取自 `our-free-model`
 内置的 `vendor/channel-pack`（各 `-product.ts` 与 adapter 的 `*_CHAT_PATH` 常量），
 不是推测值。
 
@@ -54,6 +54,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5
 | Qoder 中国版 | `openapi.qoder.com.cn` | 私有 | 需专用适配器 |
 | TRAE（字节） | `trae-api-cn.mchost.guru` | SOLO 私有协议 | **可直接用**（已内置对话适配） |
 | 豆包（字节） | `www.doubao.com` | 私有 `/chat/completion` | **可直接用**（粘贴 Cookie，已内置对话适配） |
+| 中国移动云盘（灵犀） | `ai.yun.139.com` | 私有 `chat/v2/add` | **可直接用**（粘贴 Basic 凭据，已内置对话适配） |
 | Cline | `api.cline.bot` | OpenAI 兼容 | **可直接用** |
 | Loomy（讯飞） | `loomyad.xunfei.cn/api/v1` | 私有 | 需专用适配器 |
 | Raccoon（商汤） | `xiaohuanxiong.com` | 私有 | 需专用适配器 |
@@ -63,6 +64,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5
 
 「可直接用」的渠道：填上凭证就能发对话。TRAE 的 SOLO 协议已内置适配（`/api/agent/v3/llm_utils_chat` + 自定义 SSE）。
 豆包走私有 `/chat/completion`：凭证是浏览器登录 doubao.com 后复制的完整 Cookie 串（粘贴到「粘贴凭证」，支持从剪贴板一键导入），
+中国移动云盘走私有 `chat/v2/add`：凭证是 `Basic base64(mobile:手机号:令牌)` 整串（用 TokenCatcher APK 登录云盘抓取，或手动从授权头复制）。上游无 messages 数组、模型是账号级切换，插件已内置适配与账号级串行锁；userId 自动用凭据换取。
 模型清单从首页 HTML 的 `modeSelectConfig.menu_item_list` 动态解析（18 个，跨天刷新），积分余额走 `get_credit_num_optional_tasks`。
 协议移植自 doubao2api（Nu0vo1212/doubao2api），2026-11-28 用真实 Cookie 实测对话与 SSE 全部跑通。
 「需专用适配器」意味着该平台用的是加密信封、agent API 或自定义签名头，
@@ -112,6 +114,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5
 | 私有回调 + Exchange | **TRAE** | 回调 query 直带 `refreshToken`/`userJwt`，再 POST ExchangeToken |
 | 二维码轮询 | **Raccoon** | 码本地生成，浏览器只显示图片，插件后台轮询扫码状态 |
 | 粘贴凭证 | **豆包** | 浏览器登录 doubao.com 复制完整 Cookie 串粘贴（豆包无 OAuth/设备码接口，无法自动抓取） |
+| 粘贴凭证 | **中国移动云盘** | 用 TokenCatcher 登录云盘抓 Basic 凭据粘贴（上游无 OAuth/设备码接口） |
 
 **还没做的 3 个**：
 

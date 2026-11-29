@@ -336,7 +336,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 </details>
 
 <details>
-<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.5.0</code></summary>
+<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.6.0</code></summary>
 
 > 登录各平台账号、拿到凭证，让该平台的模型直接出现在 dsh 的模型选择器里，不用填 API Key。内置 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI（有道）、Raccoon、MiniMax、ZCode、Qoder 等渠道，支持扫码 / 回调 / 设备码多种登录方式，按渠道真实能力查余额与领积分；账号可与 sign-app 共用同一个 GitHub 仓库双向同步（插件里增删账号，手机软件刷新即见，反之亦然），每日签到走云端 Actions。
 >
@@ -353,14 +353,20 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 实测结论：`710010702` 无法区分「签名错」与「活动未投放」（乱签名/空签名/正确签名同码；只有 cookie 失效才返回 `710012001`），
 故归为「已签到」不告警。
 
+> **v0.6.0**：新增 **中国移动云盘 AI（灵犀 / MClaw）** 渠道——把 App 内嵌 H5 的私有 `chat/v2/add` 协议完整移植，
+2026-11-29 真实 Basic 凭据实测：userId 换取 / 13 模型动态拉取 / SSE 对话全通。凭证 = 一整串 `Basic base64(mobile:手机号:令牌)`
+（TokenCatcher APK 登录抓取），粘贴即可。上游无 messages 数组（对话压成纯文本 dialogue、系统提示走独立 prompt），
+模型是账号级配置（不在请求体里），插件加了账号级串行锁避免并发切模型互相干扰；正文全量/增量自适应归一化，避免重复。
+身份用凭据里的手机号稳定去重，昵称脱敏显示；此渠道无余额/签到接口，只做对话。
+
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：「插件管理 → 添加插件」粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.5.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.6.0/dsh-account-models-plugin.tgz
 ```
 
 > 与 Our Free Model 可同时开启（本插件 provider 带 `am-` 前缀，不会撞名）。
