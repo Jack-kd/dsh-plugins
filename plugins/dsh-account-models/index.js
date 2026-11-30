@@ -6190,6 +6190,84 @@ function toToolDefs(tools) {
 }
 
 /**
+ * ===== 私有协议渠道（豆包 / 中国移动云盘）的「文本工具调用」桥接 =====
+ * 这些私有 API 不支持标准 function calling，内核传下来的 options.tools 会被丢掉。
+ * 用「把工具清单写进系统提示词 + 解析模型按约定输出的 JSON」来模拟：
+ *  1) toolPromptForPrivate(tools) 生成工具说明，注入对话 system；
+ *  2) 模型要调用工具时输出 <<<TOOL_CALL>>>{"name":...,"arguments":{...}}<<<END_TOOL>>>；
+ *  3) parsePrivateToolCalls(text) 解析成 tool-call 块；
+ *  4) toolResultAsText(m) 把 role=tool 结果转成给模型看的文本。
+ */
+function toolPromptForPrivate(tools) {
+  const defs = toToolDefs(tools)
+  if (!defs || defs.length === 0) return ''
+  const lines = [
+    '# Available tools',
+    'You MUST call a tool instead of guessing whenever you need to access files, run commands, search, or use any capability you do not have direct access to.',
+    'To call a tool, emit a line EXACTLY like this (and nothing else on that line):',
+    '<<<TOOL_CALL>>>{"name":"TOOL_NAME","arguments":{...}}<<<END_TOOL>>>',
+    'Emit one such line per tool call. When calling tools, output ONLY the tool call lines with no other prose.',
+    'If no tool is needed, reply normally as plain text WITHOUT any TOOL_CALL markers.',
+    'Tools:',
+  ]
+  for (const d of defs) {
+    const f = d.function ?? {}
+    lines.push(`- ${f.name ?? ''}: ${f.description ?? ''}  parameters=${JSON.stringify(f.parameters ?? {})}`)
+  }
+  return lines.join('\n')
+}
+
+function parsePrivateToolCalls(text) {
+  const raw = String(text ?? '')
+  const calls = []
+  const re = /<<<TOOL_CALL>>>([\s\S]*?)<<<END_TOOL>>>/g
+  let m
+  const coerceArgs = a => {
+    if (typeof a === 'string') { try { return JSON.parse(a) } catch { return {} } }
+    return (a && typeof a === 'object') ? a : {}
+  }
+  const stripFence = t => t.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+  while ((m = re.exec(raw)) !== null) {
+    let o = null
+    const body = stripFence(m[1])
+    try { o = JSON.parse(body) } catch {}
+    if (o && typeof o.name === 'string' && o.name) {
+      calls.push({ name: o.name, arguments: coerceArgs(o.arguments ?? o.args ?? {}) })
+    }
+  }
+  if (calls.length === 0) {
+    const t = stripFence(raw)
+    if (t.startsWith('{') && t.endsWith('}')) {
+      try {
+        const o = JSON.parse(t)
+        if (typeof o.name === 'string' && o.name && o.arguments !== undefined) {
+          calls.push({ name: o.name, arguments: coerceArgs(o.arguments) })
+        }
+      } catch {}
+    }
+  }
+  const remaining = raw.replace(re, '').trim()
+  return { calls, text: remaining }
+}
+
+function toolResultAsText(m) {
+  const blocks = Array.isArray(m?.content) ? m.content : [{ type: 'text', text: String(m?.content ?? '') }]
+  const text = blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
+  const id = m?.tool_call_id ? ` (call ${m.tool_call_id})` : ''
+  return `工具结果${id}：${text || '(空)'}`
+}
+
+function* emitPrivateToolBlocks(calls, nextIndexRef) {
+  for (const c of calls) {
+    const id = 'call_' + Math.random().toString(36).slice(2, 12)
+    const idx = nextIndexRef.v++
+    yield { type: 'block-start', index: idx, blockType: 'tool-call' }
+    yield { type: 'tool-call-delta', index: idx, id, name: c.name, argumentsDelta: JSON.stringify(c.arguments ?? {}) }
+    yield { type: 'block-end', index: idx, block: { type: 'tool-call', id, name: c.name, arguments: JSON.stringify(c.arguments ?? {}) } }
+  }
+}
+
+/**
  * 把任意抛出来的东西变成一句能读的话。
  *
  * 直接 `String(error?.message ?? error)` 有个坑：当 error 是个没有 message 的
@@ -6804,7 +6882,7 @@ async function mcloudSwitchModel(authorization, userId, model, thinking, signal)
 }
 
 /** messages → dialogue 纯文本（上游无 messages 数组）+ system 单独抽出。 */
-function mcloudMessagesToDialogue(messages, system) {
+function mcloudMessagesToDialogue(messages, system, toolPrompt) {
   const items = Array.isArray(messages) ? messages.filter(m => m && typeof m === 'object') : []
   const textOf = m => {
     const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content ?? '') }]
@@ -6813,6 +6891,12 @@ function mcloudMessagesToDialogue(messages, system) {
   const history = []
   for (const m of items) {
     const role = String(m.role ?? 'user')
+    // 私有协议不支持原生 tool 消息：把工具结果转成文本喂回去，否则多轮工具调用会断。
+    if (role === 'tool') {
+      const t = toolResultAsText(m).trim()
+      if (t) history.push({ role: '用户', text: t })
+      continue
+    }
     const text = textOf(m).trim()
     if (text === '') continue
     if (role === 'system' || role === 'developer') continue
@@ -6825,7 +6909,8 @@ function mcloudMessagesToDialogue(messages, system) {
   }
   if (history.length > 0) lines.push(history[history.length - 1].text)
   else lines.push('')
-  const sys = typeof system === 'string' ? system.trim() : ''
+  let sys = typeof system === 'string' ? system.trim() : ''
+  if (toolPrompt) sys = (sys ? sys + '\n\n' : '') + toolPrompt
   return { dialogue: lines.join('\n').slice(0, 8000), prompt: sys }
 }
 
@@ -6873,7 +6958,9 @@ async function* runMcloudChat({ options, channel, model, cred, signal, store }) 
       // 切换失败不致命：上游会沿用它当前的模型，正文仍可产出。
       // 记录但不中断（与上游代理行为一致）。
     }
-    const { dialogue, prompt } = mcloudMessagesToDialogue(options.messages, options.system)
+    const hasTools = Array.isArray(options.tools) && options.tools.length > 0
+    const toolPrompt = hasTools ? toolPromptForPrivate(options.tools) : ''
+    const { dialogue, prompt } = mcloudMessagesToDialogue(options.messages, options.system, toolPrompt)
     const body = {
       userId, sessionId: '', applicationType: 'chat', applicationId: '', sourceChannel: MCLOUD_CHANNEL,
       dialogueInput: {
@@ -6955,9 +7042,12 @@ async function* runMcloudChat({ options, channel, model, cred, signal, store }) 
             yield { type: 'reasoning-delta', index: reasoningIndex, text: reasoningDelta }
           }
           if (textDelta !== '') {
-            if (textIndex < 0) { textIndex = nextIndex++; yield { type: 'block-start', index: textIndex, blockType: 'text' } }
+            // 工具模式：缓冲全文，结束后解析 TOOL_CALL 标记，避免 JSON 被切成多块。
+            if (!hasTools) {
+              if (textIndex < 0) { textIndex = nextIndex++; yield { type: 'block-start', index: textIndex, blockType: 'text' } }
+              yield { type: 'text-delta', index: textIndex, text: textDelta }
+            }
             textAcc += textDelta
-            yield { type: 'text-delta', index: textIndex, text: textDelta }
           }
           if (fr.finishReason === 'stop' || d.finishReason === 'stop' || d.isTypeWriteEnd) { done = true; break }
         }
@@ -6975,7 +7065,27 @@ async function* runMcloudChat({ options, channel, model, cred, signal, store }) 
       return
     }
     if (reasoningIndex >= 0) yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoningAcc } }
-    if (textIndex >= 0) yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+    if (hasTools && textAcc.trim()) {
+      const parsed = parsePrivateToolCalls(textAcc)
+      if (parsed.calls.length > 0) {
+        for (const c of parsed.calls) {
+          const id = 'call_' + Math.random().toString(36).slice(2, 12)
+          const args = JSON.stringify(c.arguments ?? {})
+          const idx = nextIndex++
+          yield { type: 'block-start', index: idx, blockType: 'tool-call' }
+          yield { type: 'tool-call-delta', index: idx, id, name: c.name, argumentsDelta: args }
+          yield { type: 'block-end', index: idx, block: { type: 'tool-call', id, name: c.name, arguments: args } }
+        }
+      } else {
+        // 模型没按格式调用工具：把正文正常吐出（去掉可能的残留标记）。
+        const idx = nextIndex++
+        yield { type: 'block-start', index: idx, blockType: 'text' }
+        yield { type: 'text-delta', index: idx, text: parsed.text }
+        yield { type: 'block-end', index: idx, block: { type: 'text', text: parsed.text } }
+      }
+    } else if (textIndex >= 0) {
+      yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+    }
     yield { type: 'finish', reason: { kind: 'stop' } }
   } finally {
     unlock()
@@ -9860,9 +9970,9 @@ function normalizeSoloToolChoice(body) {
 }
 
 /** 把 dsh 的 messages（content blocks）压成豆包要的单段文本（照搬 doubao2api）。 */
-function doubaoMessagesToPrompt(messages) {
+function doubaoMessagesToPrompt(messages, toolPrompt) {
   const items = Array.isArray(messages) ? messages.filter(m => m && typeof m === 'object') : []
-  if (items.length === 0) return ''
+  if (items.length === 0) return toolPrompt || ''
   const textOf = m => {
     const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content ?? '') }]
     return blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
@@ -9871,11 +9981,18 @@ function doubaoMessagesToPrompt(messages) {
   const dialogue = []
   for (const m of items) {
     const role = String(m.role ?? 'user')
+    // 私有协议不支持原生 tool 消息：转成文本喂回去，保证多轮工具调用不断链。
+    if (role === 'tool') {
+      const t = toolResultAsText(m).trim()
+      if (t) dialogue.push({ role: 'user', text: t })
+      continue
+    }
     const text = textOf(m).trim()
     if (text === '') continue
     if (role === 'system' || role === 'developer') systemParts.push(text)
     else dialogue.push({ role: role === 'assistant' ? 'assistant' : 'user', text })
   }
+  if (toolPrompt) systemParts.push(toolPrompt)
   if (dialogue.length === 0) return systemParts.join('\n')
   let lastUser = -1
   for (let i = dialogue.length - 1; i >= 0; i--) if (dialogue[i].role === 'user') { lastUser = i; break }
@@ -9925,7 +10042,9 @@ async function* runDoubaoChat({ options, channel, model, cred, signal, store }) 
     yield finishError('豆包 Cookie 缺字段：' + pc.missing.join(', ') + '，请重新粘贴', 'NO_CREDENTIAL')
     return
   }
-  const prompt = doubaoMessagesToPrompt(options.messages)
+  const hasTools = Array.isArray(options.tools) && options.tools.length > 0
+  const toolPrompt = hasTools ? toolPromptForPrivate(options.tools) : ''
+  const prompt = doubaoMessagesToPrompt(options.messages, toolPrompt)
   const caps = store?.state?.modelCaps?.[channel.id] ?? {}
   const spec = doubaoSpecOf(channel, model, caps)
   const body = doubaoBuildBody(prompt, spec, {
@@ -9965,24 +10084,24 @@ async function* runDoubaoChat({ options, channel, model, cred, signal, store }) 
     if (eventName === 'STREAM_MSG_NOTIFY') {
       const content = data?.content ?? {}
       for (const piece of doubaoTextFromBlocks(content?.content_block)) {
-        if (textIndex < 0) {
+        if (!hasTools && textIndex < 0) {
           textIndex = nextIndex++
           yield { type: 'block-start', index: textIndex, blockType: 'text' }
         }
         textAcc += piece
-        yield { type: 'text-delta', index: textIndex, text: piece }
+        if (!hasTools) yield { type: 'text-delta', index: textIndex, text: piece }
       }
       return
     }
     if (eventName === 'CHUNK_DELTA') {
       const text = String(data?.text ?? '')
       if (text !== '') {
-        if (textIndex < 0) {
+        if (!hasTools && textIndex < 0) {
           textIndex = nextIndex++
           yield { type: 'block-start', index: textIndex, blockType: 'text' }
         }
         textAcc += text
-        yield { type: 'text-delta', index: textIndex, text }
+        if (!hasTools) yield { type: 'text-delta', index: textIndex, text }
       }
       return
     }
@@ -9992,12 +10111,12 @@ async function* runDoubaoChat({ options, channel, model, cred, signal, store }) 
         const value = op?.patch_value ?? {}
         if (target === 1) {
           for (const piece of doubaoTextFromBlocks(value?.content_block)) {
-            if (textIndex < 0) {
+            if (!hasTools && textIndex < 0) {
               textIndex = nextIndex++
               yield { type: 'block-start', index: textIndex, blockType: 'text' }
             }
             textAcc += piece
-            yield { type: 'text-delta', index: textIndex, text: piece }
+            if (!hasTools) yield { type: 'text-delta', index: textIndex, text: piece }
           }
           return
         }
@@ -10070,7 +10189,26 @@ async function* runDoubaoChat({ options, channel, model, cred, signal, store }) 
     return
   }
 
-  if (textIndex >= 0) yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+  if (hasTools && textAcc.trim()) {
+    const parsed = parsePrivateToolCalls(textAcc)
+    if (parsed.calls.length > 0) {
+      for (const c of parsed.calls) {
+        const id = 'call_' + Math.random().toString(36).slice(2, 12)
+        const args = JSON.stringify(c.arguments ?? {})
+        const idx = nextIndex++
+        yield { type: 'block-start', index: idx, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: idx, id, name: c.name, argumentsDelta: args }
+        yield { type: 'block-end', index: idx, block: { type: 'tool-call', id, name: c.name, arguments: args } }
+      }
+    } else {
+      const idx = nextIndex++
+      yield { type: 'block-start', index: idx, blockType: 'text' }
+      yield { type: 'text-delta', index: idx, text: parsed.text }
+      yield { type: 'block-end', index: idx, block: { type: 'text', text: parsed.text } }
+    }
+  } else if (textIndex >= 0) {
+    yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+  }
   yield { type: 'finish', reason: { kind: 'stop', ...(finishReason ? { upstreamFinish: finishReason } : {}) } }
 }
 
