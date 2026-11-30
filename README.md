@@ -336,7 +336,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 </details>
 
 <details>
-<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.7.0</code></summary>
+<summary><b>▶ dsh-account-models · 模型中转，登录各平台账号免 Key 用模型</b>　<code>v0.7.1</code></summary>
 
 > 登录各平台账号、拿到凭证，让该平台的模型直接出现在 dsh 的模型选择器里，不用填 API Key。内置 TRAE、Loomy、WorkBuddy、Qoder 中国版、LobsterAI（有道）、Raccoon、MiniMax、ZCode、Qoder 等渠道，支持扫码 / 回调 / 设备码多种登录方式，按渠道真实能力查余额与领积分；账号可与 sign-app 共用同一个 GitHub 仓库双向同步（插件里增删账号，手机软件刷新即见，反之亦然），每日签到走云端 Actions。
 >
@@ -361,14 +361,15 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/hippocampus-v0.2.13/hip
 
 > **v0.7.0**：豆包 / 中国移动云盘接入**云端账号同步**——与「定时云签」软件共用云端账号文件，双向推拉删。修复云端拉取通用门槛：豆包（Cookie 串）与云盘（Basic 串）此前无 `access_token` 字段，从云端拉取会被全部判为失败，现在按渠道取主凭证字段。mcloud 上游无签到接口，只同步账号、不摆签到按钮。
 
+> **v0.7.1**：修复豆包 / 中国移动云盘两个私有协议渠道**不支持 harness 工具调用**的问题——此前 `options.tools` 被丢弃，模型不知道有 file/glob/bash 等工具可用，只用文字回答「没找到文件」。现用文本工具协议桥接：把工具清单注入系统提示词、解析模型输出的 `<<<TOOL_CALL>>>` 标记（支持代码块包裹、并行调用、纯 JSON 兜底），并把 tool 结果转成文本喂回模型保证多轮调用不断链；无工具的普通对话流式行为不变。
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.1/dsh-account-models-plugin.tgz
 ```
 
 **或者**：「插件管理 → 添加插件」粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.1/dsh-account-models-plugin.tgz
 ```
 
 > 与 Our Free Model 可同时开启（本插件 provider 带 `am-` 前缀，不会撞名）。
