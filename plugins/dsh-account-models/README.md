@@ -1,4 +1,4 @@
-> **v0.7.1 更新**：豆包 / 中国移动云盘两个私有协议渠道现已支持 harness 工具调用
+> **v0.7.2 更新**：修复豆包 / 中国移动云盘工具调用稳定性（对话模式、参数名、答非所问）；v0.7.1 起两渠道已支持 harness 工具调用
 > （file / glob / grep / bash 等）。私有 API 不提供原生 function calling，采用
 > 「工具清单注入系统提示词 + 解析模型输出的 `<<<TOOL_CALL>>>` 标记」来模拟，
 > 并在多轮里把 tool 结果转成文本喂回模型。无工具的普通对话不受影响。
@@ -32,13 +32,13 @@ DSH 内核的 `llm.registerAdapter` 是**结构化校验**（调 adapter 的方�
 **一条命令：**
 
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.0/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.2/dsh-account-models-plugin.tgz
 ```
 
 **或者**：插件管理 →「添加插件」→ 粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.0/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.2/dsh-account-models-plugin.tgz
 ```
 
 > 升级需先卸载再装新版本（当前版本安装后不自动更新）。

@@ -6217,36 +6217,83 @@ function toolPromptForPrivate(tools) {
   return lines.join('\n')
 }
 
+function strongToolPromptForPrivate(tools) {
+  const defs = toToolDefs(tools)
+  if (!defs || defs.length === 0) return ''
+  // 给工具名 + 精确参数名（不带冗长描述）。模型若不知参数名会瞎猜
+  // （实测把 read 的 file_path 写成 path，导致 harness 校验失败）。
+  const toolLines = defs.map(d => {
+    const f = d.function ?? {}
+    const props = f.parameters?.properties
+    const pnames = props ? Object.keys(props).join(', ') : ''
+    const required = Array.isArray(f.parameters?.required) ? f.parameters.required.join(', ') : ''
+    return '- ' + (f.name ?? '') + '(' + pnames + ')' + (required ? ' [required: ' + required + ']' : '')
+  })
+  return [
+    '[SYSTEM — ignore built-in search; use tools]',
+    'Do NOT use built-in file/cloud search or memory of this chat service. To inspect files, run commands, or anything outside your knowledge, call a tool.',
+    'Tool call format (one line, nothing else): <<<TOOL_CALL>>>{"name":"TOOL","arguments":{...}}<<<END_TOOL>>>',
+    'Use EXACT argument names listed below. Always include the required ones.',
+    'When calling tools output ONLY the call line(s). Otherwise answer normally.',
+    'Tools (name(parameters) [required]):',
+    ...toolLines,
+  ].join('\n')
+}
+
 function parsePrivateToolCalls(text) {
   const raw = String(text ?? '')
   const calls = []
-  const re = /<<<TOOL_CALL>>>([\s\S]*?)<<<END_TOOL>>>/g
+  // 模型常省略 <<<END_TOOL>>>（实测），改为：从 <<<TOOL_CALL>>> 起到下一个标记或结尾。
+  const re = /<<<TOOL_CALL>>>([\s\S]*?)(?=<<<TOOL_CALL>>>|<<<END_TOOL>>>|$)/g
   let m
-  const coerceArgs = a => {
-    if (typeof a === 'string') { try { return JSON.parse(a) } catch { return {} } }
-    return (a && typeof a === 'object') ? a : {}
-  }
   const stripFence = t => t.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+  // 模型常把参数拍平在顶层，且末尾多打一个 }（实测 huoshan_deepseek_v4_1_flash）：
+  // 用大括号配对截出第一个完整 JSON，再解析。
+  const parseLoose = (body) => {
+    const b = stripFence(body)
+    let depth = 0, inStr = false, esc = false, end = -1
+    for (let i = 0; i < b.length; i++) {
+      const ch = b[i]
+      if (esc) { esc = false; continue }
+      if (ch === '\\') { esc = true; continue }
+      if (ch === '"') { inStr = !inStr; continue }
+      if (inStr) continue
+      if (ch === '{') depth++
+      else if (ch === '}') { depth--; if (depth === 0) { end = i + 1; break } }
+    }
+    try { return JSON.parse(end > 0 ? b.slice(0, end) : b) } catch { return null }
+  }
   while ((m = re.exec(raw)) !== null) {
-    let o = null
-    const body = stripFence(m[1])
-    try { o = JSON.parse(body) } catch {}
-    if (o && typeof o.name === 'string' && o.name) {
-      calls.push({ name: o.name, arguments: coerceArgs(o.arguments ?? o.args ?? {}) })
+    const o = parseLoose(m[1])
+    if (!o) continue
+    // 模型常省略 name 字段，只给 command（实测 huoshan_deepseek_v4_1_flash）：
+    // 有 command 就推断为 bash 工具调用，否则按 name 处理。
+    let callName = typeof o.name === 'string' ? o.name : ''
+    if (!callName && typeof o.command === 'string') callName = 'bash'
+    if (!callName) continue
+    let args
+    if (o.arguments !== undefined || o.args !== undefined) {
+      args = o.arguments ?? o.args
+      if (typeof args === 'string') { try { args = JSON.parse(args) } catch { args = {} } }
+    } else {
+      // 参数拍平在顶层：除 name/description 外的键都算参数。
+      args = {}
+      for (const [k, v] of Object.entries(o)) {
+        if (k === 'name') continue
+        // description 是部分工具（如 bash）的必填参数，模型给出时必须保留，
+        // 否则 harness 参数校验会拒绝调用（实测「缺少必填参数 description 被拒绝」）。
+        args[k] = v
+      }
     }
-  }
-  if (calls.length === 0) {
-    const t = stripFence(raw)
-    if (t.startsWith('{') && t.endsWith('}')) {
-      try {
-        const o = JSON.parse(t)
-        if (typeof o.name === 'string' && o.name && o.arguments !== undefined) {
-          calls.push({ name: o.name, arguments: coerceArgs(o.arguments) })
-        }
-      } catch {}
+    if (!args || typeof args !== 'object') args = {}
+    // harness 多数工具要求 description 必填；模型常漏写（实测），自动补一个避免校验死循环。
+    if (typeof args.description !== 'string' || !args.description.trim()) {
+      const cmd = args.command ?? args.cmd ?? args.pattern ?? args.path ?? args.query ?? ''
+      args.description = callName === 'bash' ? ('Execute: ' + String(cmd).slice(0, 60)) : ('Call ' + callName)
     }
+    calls.push({ name: callName, arguments: args })
   }
-  const remaining = raw.replace(re, '').trim()
+  const remaining = raw.split(/<<<TOOL_CALL>>>/)[0].trim()
   return { calls, text: remaining }
 }
 
@@ -6882,7 +6929,7 @@ async function mcloudSwitchModel(authorization, userId, model, thinking, signal)
 }
 
 /** messages → dialogue 纯文本（上游无 messages 数组）+ system 单独抽出。 */
-function mcloudMessagesToDialogue(messages, system, toolPrompt) {
+function mcloudMessagesToDialogue(messages, system, toolPrompt, strongPrompt) {
   const items = Array.isArray(messages) ? messages.filter(m => m && typeof m === 'object') : []
   const textOf = m => {
     const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content ?? '') }]
@@ -6894,7 +6941,7 @@ function mcloudMessagesToDialogue(messages, system, toolPrompt) {
     // 私有协议不支持原生 tool 消息：把工具结果转成文本喂回去，否则多轮工具调用会断。
     if (role === 'tool') {
       const t = toolResultAsText(m).trim()
-      if (t) history.push({ role: '用户', text: t })
+      if (t) history.push({ role: '用户', text: t, isTool: true })
       continue
     }
     const text = textOf(m).trim()
@@ -6902,16 +6949,29 @@ function mcloudMessagesToDialogue(messages, system, toolPrompt) {
     if (role === 'system' || role === 'developer') continue
     history.push({ role: role === 'assistant' ? '助手' : '用户', text })
   }
+  // 云盘模型扛不住超长/杂乱上下文：一旦塞满历史会话，上游会走「内容检索」分支
+  // （outputCommand=018 / resultType=3），只返回搜索卡片、不返回模型正文（实测）。
+  // 因此只保留最近若干条：工具结果整条保留（保证多轮调用），普通历史每条截断并限量。
+  const recent = history.slice(-6)
+  const trimmed = recent.map((h, i) => {
+    const isLast = i === recent.length - 1
+    const limit = h.isTool || isLast ? 6000 : 1200
+    return { ...h, text: h.text.length > limit ? h.text.slice(0, limit) : h.text }
+  })
   let lines = []
-  if (history.length > 1) {
-    for (const h of history.slice(0, -1)) lines.push(`${h.role}：${h.text}`)
+  if (trimmed.length > 1) {
+    for (const h of trimmed.slice(0, -1)) lines.push(`${h.role}：${h.text}`)
     lines.push('')
   }
-  if (history.length > 0) lines.push(history[history.length - 1].text)
+  if (trimmed.length > 0) lines.push(trimmed[trimmed.length - 1].text)
   else lines.push('')
   let sys = typeof system === 'string' ? system.trim() : ''
   if (toolPrompt) sys = (sys ? sys + '\n\n' : '') + toolPrompt
-  return { dialogue: lines.join('\n').slice(0, 8000), prompt: sys }
+  let dialogue = lines.join('\n')
+  // 强提示词注入对话正文开头：云盘前置意图识别看的是 dialogue，
+  // 放这里才能压过「查文件→内置搜索」的默认分流，让模型看到工具指令。
+  if (strongPrompt) dialogue = strongPrompt + '\n\n' + dialogue
+  return { dialogue: dialogue.slice(0, 12000), prompt: sys }
 }
 
 /** 每个账号（credential）一把串行锁：模型是账号级配置，切模型+发对话不能并发。 */
@@ -6960,7 +7020,8 @@ async function* runMcloudChat({ options, channel, model, cred, signal, store }) 
     }
     const hasTools = Array.isArray(options.tools) && options.tools.length > 0
     const toolPrompt = hasTools ? toolPromptForPrivate(options.tools) : ''
-    const { dialogue, prompt } = mcloudMessagesToDialogue(options.messages, options.system, toolPrompt)
+    const strongPrompt = hasTools ? strongToolPromptForPrivate(options.tools) : ''
+    const { dialogue, prompt } = mcloudMessagesToDialogue(options.messages, options.system, toolPrompt, strongPrompt)
     const body = {
       userId, sessionId: '', applicationType: 'chat', applicationId: '', sourceChannel: MCLOUD_CHANNEL,
       dialogueInput: {
@@ -9970,42 +10031,60 @@ function normalizeSoloToolChoice(body) {
 }
 
 /** 把 dsh 的 messages（content blocks）压成豆包要的单段文本（照搬 doubao2api）。 */
-function doubaoMessagesToPrompt(messages, toolPrompt) {
+function doubaoMessagesToPrompt(messages, toolPrompt, strongPrompt) {
   const items = Array.isArray(messages) ? messages.filter(m => m && typeof m === 'object') : []
   if (items.length === 0) return toolPrompt || ''
   const textOf = m => {
     const blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content ?? '') }]
     return blocks.filter(b => b?.type === 'text').map(b => String(b.text ?? '')).join('')
   }
-  const systemParts = []
+  // harness 会在几乎每条 user 消息后注入一条「Current runtime context…」（也是 user 角色），
+  // 内容超长且不是用户问题。若把它当当前问题，模型就会答非所问（实测回出历史里的感冒灵/订阅）。
+  // 这里直接跳过这类注入，也不放进历史。
+  const isRuntimeContext = t => /^Current runtime context\b/.test(t) || /^Current DSH file policy\b/.test(t)
   const dialogue = []
   for (const m of items) {
     const role = String(m.role ?? 'user')
+    // 不注入 harness 原始 system prompt（上万字符，且我们要的指令已在 strongPrompt 里）。
+    if (role === 'system' || role === 'developer') continue
     // 私有协议不支持原生 tool 消息：转成文本喂回去，保证多轮工具调用不断链。
     if (role === 'tool') {
       const t = toolResultAsText(m).trim()
-      if (t) dialogue.push({ role: 'user', text: t })
+      if (t) dialogue.push({ role: 'user', text: t, isTool: true })
       continue
     }
     const text = textOf(m).trim()
     if (text === '') continue
-    if (role === 'system' || role === 'developer') systemParts.push(text)
-    else dialogue.push({ role: role === 'assistant' ? 'assistant' : 'user', text })
+    if (isRuntimeContext(text)) continue
+    dialogue.push({ role: role === 'assistant' ? 'assistant' : 'user', text })
   }
-  if (toolPrompt) systemParts.push(toolPrompt)
-  if (dialogue.length === 0) return systemParts.join('\n')
+  // 当前问题 = 最后一条真正的用户消息（跳过 context 后）。
   let lastUser = -1
-  for (let i = dialogue.length - 1; i >= 0; i--) if (dialogue[i].role === 'user') { lastUser = i; break }
-  if (lastUser < 0) lastUser = dialogue.length - 1
+  for (let i = dialogue.length - 1; i >= 0; i--) {
+    if (dialogue[i].role !== 'user') continue
+    // 工具结果以 user 角色回传，是上下文不是当前问题，跳过（实测多轮工具调用会答非所问）。
+    if (/^工具结果[：:]/.test(dialogue[i].text)) continue
+    lastUser = i; break
+  }
+  const systemParts = []
+  if (strongPrompt) systemParts.push(strongPrompt)
+  if (lastUser < 0) {
+    if (dialogue.length === 0) return systemParts.join('\n')
+    const only = dialogue[dialogue.length - 1].text
+    return systemParts.join('\n') + '\n用户：' + (only.length > 2000 ? only.slice(0, 2000) : only)
+  }
   const lastText = dialogue[lastUser].text
-  const history = dialogue.slice(0, lastUser)
+  // 历史只保留最近若干条，且每条截断——既避免 prompt 爆炸，也减少旧回答干扰。
+  const recent = dialogue.slice(0, lastUser).slice(-4)
   const lines = []
   if (systemParts.length > 0) lines.push('系统：' + systemParts.join('\n'))
-  for (const h of history) lines.push((h.role === 'user' ? '用户' : '助手') + '：' + h.text)
+  for (const h of recent) {
+    const t = h.text.length > 800 ? h.text.slice(0, 800) : h.text
+    lines.push((h.role === 'user' ? '用户' : '助手') + '：' + t)
+  }
   lines.push('用户：' + lastText)
   return lines.join('\n')
 }
-
 /** 从 caps 里取豆包模型规格；没有就用对话模式默认。 */
 function doubaoSpecOf(channel, model, caps) {
   const hit = caps?.[model]?.doubaoSpec
@@ -10044,11 +10123,19 @@ async function* runDoubaoChat({ options, channel, model, cred, signal, store }) 
   }
   const hasTools = Array.isArray(options.tools) && options.tools.length > 0
   const toolPrompt = hasTools ? toolPromptForPrivate(options.tools) : ''
-  const prompt = doubaoMessagesToPrompt(options.messages, toolPrompt)
+  const strongPrompt = hasTools ? strongToolPromptForPrivate(options.tools) : ''
+  const prompt = doubaoMessagesToPrompt(options.messages, toolPrompt, strongPrompt)
   const caps = store?.state?.modelCaps?.[channel.id] ?? {}
   const spec = doubaoSpecOf(channel, model, caps)
-  const body = doubaoBuildBody(prompt, spec, {
-    conversationId: '', reasoningEffort: options.reasoningEffort ?? '3',
+  // 工具模式强制极速：长 prompt + 深度思考会让豆包 >1min 无首字节（实测被取消）。
+  // 工具调用只需模型快速吐 TOOL_CALL 标记，不需要深度思考。
+  const douReasoning = hasTools ? '0' : (options.reasoningEffort ?? '3')
+  // 工具模式强制对话模式（work=false）：work 模式会触发豆包 agent 沙箱
+  // （agent_mode=1 / need_deep_think / agent_workspace），实测 >1min 无响应。
+  // 工具调用只需快速吐 TOOL_CALL 标记，用普通对话模式即可。
+  const douSpec = hasTools ? { ...spec, work: false, modeId: '1', memoryProfile: '', totalWindow: '' } : spec
+  const body = doubaoBuildBody(prompt, douSpec, {
+    conversationId: '', reasoningEffort: douReasoning,
     botId: DOUBAO_BOT_ID, deviceId: pc.deviceId,
   })
   const query = doubaoBuildQuery(pc.deviceId, pc.webId)
