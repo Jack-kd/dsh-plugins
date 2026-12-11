@@ -965,13 +965,14 @@ export async function runDownload(url, {
   // 进度/速度随单片的离散完成而「停很久→突跳」；现在 8 个 worker 各持循环、
   // 下完一片立刻取下片（mapLimit 的 worker 忙则连续取），done 每完成一小片就
   // 上报一次而均匀增长，单个慢片也不再拖住整体进度。
-  // 单片上限 2MB。实测对照结论（别改小！）：
-  //   2MB 片 → 32 片，分片阶段 30.1s，合并 0.33s
-  //   1MB 片 → 63 片，分片阶段 86.4s，合并 0.93s   ← 慢近 3 倍
-  // 原因：镜像每个 Range 请求都有固定 TTFB（本环境 5~9s），片数翻倍等于把
-  // 「连接+首字节」的固定开销翻倍，再叠加 per-host 并发闸门排队，反而更慢。
-  // 片大小不是长尾的主因，增大分片数只会放大固定开销。
-  const SEG_MAX = 2 * 1024 * 1024;
+  // v0.2.8 关键修复：单片上限从 2MB 提到 32MB。
+  // 旧版注释的结论（2MB 优于 1MB）是在「镜像带宽低、靠分片并发叠加吞吐」的网络下测的，
+  // 但本环境镜像单连接就有 8.66MB/s（实测 Ghidra 前 64MB 单连接 7.7s），
+  // 每个 Range 请求又有固定 TTFB 5~9s + HOST_CONCURRENCY=6 排队：
+  //   2MB 片 → 272 片 × ~5s TTFB / 6 并发 ≈ 228s（实测 37 片就花了 3 分钟）
+  //   32MB 片 → 17 片 × ~5s / 6 并发 ≈ 15s + 传输，快一个数量级
+  // 分片数才是本环境的瓶颈：片越少，固定 TTFB 开销被放大的次数越少。
+  const SEG_MAX = 32 * 1024 * 1024;
   const seg = Math.min(Math.max(1, Math.floor(size / threads)), SEG_MAX);
   const ranges = [];
   for (let s = 0; s < size; s += seg) ranges.push([s, Math.min(s + seg - 1, size - 1)]);

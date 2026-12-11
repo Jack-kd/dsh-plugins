@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.7</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.8</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.7/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.8/super-re-plugin.tgz`
+>
+> **v0.2.8**：**大幅提速 Ghidra 543MB 下载**——根因是分片策略：旧版把大文件切成 2MB/片=272 个独立 Range 请求，每个有固定 TTFB 5~9s，被并发闸门排队放大成龟速（实测 37 片就花 3 分钟、速度 309KB/s 且持续掉）。改为 32MB/片=17 片，固定开销减少 16 倍。实测：网络好时单连接可达 8.66MB/s，优化后 Ghidra 全程稳定 4~10MB/s，**从启动到装完约 1 分钟**（旧版光下载就 3~4 分钟），sha256 与官方一致、反编译器 healthy。同时清理了异常中断残留的 ghaccel 临时分片目录。
 >
 > **v0.2.7**：修复「盯着安装弹窗像卡住」的观感与真残留——① 安装进程被异常杀死（SIGTERM/崩溃，退出码 null）后，磁盘 installing 已 false 但内存进度停在中断那一刻（如 rea-agents 56%）导致弹窗永久定格；现 `refreshFromDisk`/`snapshot` 每次都自愈清理内存进度残留。② 选路（镜像 TTFB 探测+带宽采样）与 npm 安装阶段没有字节进度，旧版静止百分比看着像卡死；现显示动态提示「正在连接并测速镜像，选择最快线路…」/「正在安装组件（npm）…」并配跑马灯。注：选路 ~5s 是网络物理延迟 + 必要的带宽采样（实测省掉反而因选到慢镜像总时长翻倍），无法再压，属真实耗时。
 >
