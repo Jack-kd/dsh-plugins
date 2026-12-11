@@ -477,13 +477,34 @@ export const CRAFT_VER = '0.4.0'
 
 /** 探测 Craft Anything 是否就绪（只看关键文件，毫秒级） */
 export function probeCraft() {
-  const installed = exists(CRAFT_CLI) && exists(CRAFT_LINK)
+  // v0.3.0：兼容两种布局——新布局 dest/bin/craft-anything-cli（install-craft.sh 规整后），
+  // 旧布局 dest/<版本目录>/bin/craft-anything-cli（tar 原始解压）。只要任一可运行的 CLI
+  // 存在即视为已装，避免因解压目录层级差异误判「未安装」。
+  let cli = CRAFT_CLI
+  if (!exists(cli)) {
+    try {
+      const walk = (dir, depth) => {
+        if (depth > 3 || !fs.existsSync(dir)) return null
+        for (const name of fs.readdirSync(dir)) {
+          const p = path.join(dir, name)
+          let st
+          try { st = fs.statSync(p) } catch { continue }
+          if (st.isFile() && name === 'craft-anything-cli') return p
+          if (st.isDirectory()) { const r = walk(p, depth + 1); if (r) return r }
+        }
+        return null
+      }
+      const found = walk(CRAFT_DEST, 0)
+      if (found) cli = found
+    } catch { /* 探测失败沿用默认路径 */ }
+  }
+  const installed = exists(cli) && exists(CRAFT_LINK)
   let version = null
   try {
-    const out = execFileSync(CRAFT_CLI, ['--version'], { encoding: 'utf8', timeout: 5000 }).trim()
+    const out = execFileSync(cli, ['--version'], { encoding: 'utf8', timeout: 5000 }).trim()
     version = out || null
   } catch { /* 未装或不可执行 */ }
-  return { installed, version, cli: CRAFT_CLI, dest: CRAFT_DEST }
+  return { installed, version, cli, dest: CRAFT_DEST }
 }
 
 // Craft 后台任务状态（独立于 REA 的 current）

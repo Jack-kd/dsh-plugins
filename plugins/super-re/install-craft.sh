@@ -57,10 +57,14 @@ ok=0
 if command -v node >/dev/null 2>&1 && [ -f "${ACCEL_JS}" ] && [ "${SUPER_RE_NO_ACCEL:-0}" != "1" ]; then
   echo "加速下载（多线程 + 动态选路）"
   set +e
-  node "${ACCEL_JS}" --url "${URL}" --out "${TARBALL}" --threads "${ACCEL_THREADS:-8}" --prefer mirror
+  # v0.3.0 修复：加速核心偶发「文件已下完但 node 进程不退出」（分片 done 计数
+  # 卡在某片、Promise 不 resolve），表现为进度停在 96%、安装永久挂起。用 timeout
+  # 兜底：即使进程被杀，只要文件已完整（下一步按 sha256 判定）就算下载成功。
+  timeout "${CRAFT_DL_TIMEOUT:-180}" node "${ACCEL_JS}" --url "${URL}" --out "${TARBALL}" --threads "${ACCEL_THREADS:-8}" --prefer mirror
   rc=$?
   set -e
-  if [ $rc -eq 0 ] && [ -s "${TARBALL}" ]; then ok=1; fi
+  # 不只看退出码：timeout 杀掉卡住的进程时 rc=124，但文件可能已完整，用大小兜底
+  if [ -s "${TARBALL}" ]; then ok=1; fi
   [ "$ok" -eq 1 ] || echo "加速模块未成功，回落到 curl 多镜像"
 fi
 
@@ -102,6 +106,22 @@ fi
 echo "解压到 ${CRAFT_DEST}"
 tar xzf "${TARBALL}" -C "${CRAFT_DEST}" 2>/dev/null || tar xzf "${TARBALL}" -C "${CRAFT_DEST}" --strip-components=1
 chmod -R a+rX "${CRAFT_DEST}"
+
+# v0.3.0 修复：tar 包内是「craft-anything-版本-arch/bin/...」这层子目录，
+# 第一条 tar（无 strip）会成功，于是 fallback 的 --strip-components=1 不执行，
+# 结果 CLI 落在 ${CRAFT_DEST}/<版本目录>/bin/ 而非 probe 期望的 ${CRAFT_DEST}/bin/，
+# probeCraft 判定「未安装」。这里统一把子目录里的 bin/* 规整到 ${CRAFT_DEST}/bin/。
+if [ ! -x "${CRAFT_DEST}/bin/craft-anything-cli" ]; then
+  mkdir -p "${CRAFT_DEST}/bin"
+  _SRCDIR=$(find "${CRAFT_DEST}" -mindepth 2 -maxdepth 3 -type f -name 'craft-anything-cli' -path '*/bin/*' 2>/dev/null | head -n1)
+  if [ -n "${_SRCDIR}" ]; then
+    _BINROOT=$(dirname "${_SRCDIR}")
+    for _f in "${_BINROOT}"/*; do
+      [ -e "${_f}" ] || continue
+      ln -sf "${_f}" "${CRAFT_DEST}/bin/$(basename "${_f}")"
+    done
+  fi
+fi
 
 # ---- 软链到 /usr/local/bin ----
 echo "软链 craft-anything-cli / craft-anything"

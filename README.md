@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.9</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.3.0</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.9/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.3.0/super-re-plugin.tgz`
+>
+> **v0.3.0**：修复 Craft 安装「卡在 96%、进度不再动」——根因有两个：① 加速核心偶发「文件已下完但 node 进程不退出」（分片 done 计数卡住、Promise 不 resolve），表现为 tar.gz 63MB 已完整却进度停在 60%/96%、安装永久挂起；现下载加 `timeout 180` 兜底，被杀后按 sha256/大小判定成功即继续。② 解压路径错配：tar 包内是 `<版本目录>/bin/...`，第一条 tar 无 strip 成功后 fallback 不执行，CLI 落在 `dest/<版本目录>/bin/` 而 probe 找 `dest/bin/`，误判未安装；现解压后统一把 bin/* 规整到 `dest/bin/`，probeCraft 也兼容版本子目录递归查找。
 >
 > **v0.2.9**：Craft Anything 安装也有可视化进度了。旧版 REA 装完接 Craft 时，顶层 installing 已 false、界面显示「已就绪」，只有一行「Craft Anything 安装中」纯文字，没有进度条/百分比/速度/日志。根因是 Craft 进度在 `state.craft.*` 里而进度面板/胶囊/设置页元件只读顶层字段。现 `effectiveState()` 在 Craft 安装时把 craft.* 映射到顶层，三处 UI 复用同一套可视化进度条+实时速度（按 tar.gz 文件增量算）+日志+Craft 专用标题/阶段列表；并修正 v0.2.7 自愈逻辑避免误清 Craft 进度。
 >
