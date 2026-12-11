@@ -756,6 +756,10 @@ export function dispatch(store, req = {}) {
       const activated = store.setActiveEngagement(req.engagement)
       return { ok: activated, current: store.activeEngagementId() }
     }
+    if (op === 'deleteEngagement') {
+      const result = store.deleteEngagement(req.engagement || req.id)
+      return Object.assign({}, result, { engagements: store.listEngagements() })
+    }
     /* 知识库是全局的（跨靶标共享），所以这几个 op 不需要 engagement */
     if (op === 'pocSearch') {
       const items = store.searchPocs(req)
@@ -1038,6 +1042,32 @@ export class RedteamStore {
     }
     if (options.bindCurrent !== false) this.setActiveEngagement(id)
     return { id, name, scope: scope || [] }
+  }
+
+  /**
+   * 删除一个靶标工作区（目录 + SQLite 库 + 提示词/报告/截图等全部数据）。
+   * 安全约束：id 只能是由 slugify 得到的单层目录名，禁止路径穿越。
+   * 若删的是当前靶标，把「当前指针」清掉，让界面回到无靶标状态。
+   * @returns { ok, id, removed } —— 不存在时 ok:false。
+   */
+  deleteEngagement(id) {
+    const clean = slugify(String(id || ''))
+    if (!clean || clean === '.' || clean === '..' || /[\\/]/.test(clean) || clean !== String(id)) {
+      return { ok: false, error: 'invalid engagement id' }
+    }
+    const dir = this.dirOf(clean)
+    if (!existsSync(dir)) return { ok: false, error: 'engagement not found' }
+    /* 先关库句柄（Windows 上开着句柄删不掉文件），再删整个目录 */
+    const handle = this.handles.get(clean)
+    if (handle) { try { handle.close() } catch { /* ignore */ } this.handles.delete(clean) }
+    rmSync(dir, { recursive: true, force: true })
+    /* 当前指针指过来 → 清掉，界面回到「暂无靶标」 */
+    try {
+      if (readFileSync(this.currentPath(), 'utf8').trim() === clean) {
+        rmSync(this.currentPath(), { force: true })
+      }
+    } catch { /* 无指针，忽略 */ }
+    return { ok: true, id: clean, removed: true }
   }
 
   /**

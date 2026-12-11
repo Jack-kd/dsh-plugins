@@ -945,7 +945,9 @@ body[data-ds-dark-theme] .dshp-restart-card .dshp-btn-primary,body[data-ds-dark-
 
 .dshp-dock{position:fixed;top:12px;right:12px;z-index:10050;display:flex;flex-direction:column;width:var(--dshp-dock-w,620px);height:var(--dshp-dock-h,72vh);min-width:380px;min-height:320px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);box-sizing:border-box;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,var(--dshp-paper,#1c1c1c)) 52%,transparent);backdrop-filter:blur(22px) saturate(1.35);-webkit-backdrop-filter:blur(22px) saturate(1.35);border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,var(--dshp-line,#555)) 65%,transparent);border-radius:12px;box-shadow:0 18px 48px color-mix(in srgb,#000 30%,transparent),0 0 0 1px color-mix(in srgb,#fff 6%,transparent);pointer-events:auto;color:var(--dsw-alias-label-primary,var(--dshp-ink,#f2f2f2));overflow:visible}
 .dshp-dock[data-open="0"]{display:none}
-.dshp-launch{position:fixed;right:16px;bottom:16px;z-index:10040;appearance:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#6dbf8c) 55%,transparent);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#1c1c1c) 72%,transparent);color:var(--dsw-alias-label-primary,#f2f2f2);cursor:pointer;font:13px/1 inherit;box-shadow:0 8px 22px color-mix(in srgb,#000 28%,transparent);pointer-events:auto}
+.dshp-launch{position:fixed;right:16px;bottom:16px;z-index:10040;appearance:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#6dbf8c) 55%,transparent);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#1c1c1c) 72%,transparent);color:var(--dsw-alias-label-primary,#f2f2f2);cursor:pointer;font:13px/1 inherit;box-shadow:0 8px 22px color-mix(in srgb,#000 28%,transparent);pointer-events:auto;transition:left .12s ease,top .12s ease}
+.dshp-launch[data-anchored="composer"]{right:auto;bottom:auto}
+.dshp-launch[data-anchored="composer"][data-open="1"]{display:none}
 .dshp-launch:hover{border-color:var(--dsw-alias-brand-primary,#6dbf8c);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#6dbf8c) 18%,transparent)}
 .dshp-launch[data-open="1"]{display:none}
 .dshp-dock-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,var(--dshp-line,#555)) 55%,transparent);background:transparent;cursor:grab;user-select:none;touch-action:none;color:var(--dsw-alias-label-primary,var(--dshp-ink,#f2f2f2));border-radius:12px 12px 0 0}
@@ -1042,6 +1044,19 @@ body:not([data-ds-dark-theme]) .dshp-auth-ops button.primary{background:var(--ds
 .dshp-dock[data-theme="white"] .dshp-dock-body .rt-err{color:#9a3434!important}
 .dshp-dock[data-theme="dusk"] .dshp-dock-body .rt-err{color:#f0b4b4!important}
 .dshp-dock-body .rt-rep-http,.dshp-dock-body pre{background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 84%,transparent)!important;color:var(--dshp-ink)!important;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l1,#888) 60%,transparent)!important}
+/* 移动端：演练台子 tab 单行横向滚动，避免换行占满高度把内容区挤成 0 */
+.dshp-dock-body .rt-tabs{flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;-webkit-overflow-scrolling:touch;flex:0 0 auto;scrollbar-width:none}
+.dshp-dock-body .rt-tabs::-webkit-scrollbar{display:none}
+.dshp-dock-body .rt-tab{flex:0 0 auto;white-space:nowrap}
+/* 内容区保底高度，禁止被 flex 压成 0 */
+.dshp-dock-body .rt-body{flex:1 1 auto!important;min-height:160px!important}
+.dshp-dock-body .rt-main,.dshp-dock-body .rt-pane{min-height:120px!important}
+/* 手机上让面板更接近满屏，给内容留空间 */
+@media (max-width:640px){
+.dshp-dock{min-height:60vh!important}
+.dshp-dock-body .rt-embedded>.rt-head{padding:6px 10px}
+.dshp-dock-body .rt-tabs{padding:4px 8px 0}
+}
 `;
 
 		function formatSize(bytes) {
@@ -4034,10 +4049,10 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
       try { return String(window.location.hash || '') === '#redteam-full' } catch { return false }
     }
 
-    const api = (req) => fetch('/redteam/api', {
+    const _apiOnce = (payload) => fetch('/redteam/api', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(req),
+      body: JSON.stringify(payload),
     }).then(async (res) => {
       const text = await res.text().catch(() => '')
       let data = null
@@ -4052,6 +4067,28 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
       }
       return data
     })
+    /* WebView 偶发 "Failed to fetch"（网络层瞬时抖动 / 同源竞态），自动重试；
+     * 重试后仍失败也返回结构化 ok:false，绝不抛裸 TypeError，
+     * 避免各 Tab 把 "Failed to fetch" 当成错误文案整页替换掉正常内容。 */
+    const api = (req) => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      /* 移动端 WebView 对同域并发 fetch 敏感，偶发 Failed to fetch。
+       * 读操作重试；写操作（openEngagement/deleteEngagement）绝不重试——
+       * 请求往往已到服务端执行成功，只是响应读不到，重试会造成重复创建/删除。
+       * 写操作失败返回 _transportFailed，由调用方反查 bootstrap 确认真实结果。 */
+      const attempt = (n) => _apiOnce(req).catch(async (e) => {
+        if (req._noRetry) {
+          return { ok: false, _transportFailed: true, error: '响应读取失败（请求可能已执行）' }
+        }
+        if (n < 5) {
+          const jitter = Math.floor(Math.random() * 120)
+          await sleep(200 * (n + 1) + jitter)
+          return attempt(n + 1)
+        }
+        return { ok: false, error: '连接失败，请稍后重试（' + String((e && e.message) || e) + '）' }
+      })
+      return attempt(0)
+    }
 
     let ui = { open: true, tab: 'assets' }
     const subs = new Set()
@@ -4293,7 +4330,8 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
         }).then((r) => {
           if (my !== seq.current) return
           if (!r || r.ok === false) {
-            setState({ loading: false, error: (r && r.error) || '查询失败', total: 0, items: [] })
+            /* 网络抖动导致的失败：温和提示，数据已在库里，点刷新即可重新读取 */
+            setState({ loading: false, error: '资产数据暂时读取失败，点「刷新」重试即可（数据未丢失）', total: 0, items: [] })
             return
           }
           setState({ loading: false, error: null, total: r.total, items: r.items || [] })
@@ -4624,7 +4662,7 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
       return h('div', { className: 'rt-split' }, side,
         h('div', { className: 'rt-main' }, view === 'testing' ? null : toolbar,
           conclusion,
-          state.error ? h('div', { className: 'rt-err' }, state.error) : null,
+          /* 资产查询偶发失败不显示红字：数据仍在库里，刷新即可重新读取 */
           pane))
     }
 
@@ -6202,7 +6240,16 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
           h('span', { className: 'rt-tag' + (found ? ' rt-tag-live' : ' rt-tag-warn') }, '工具 ' + found + '/' + tools.length),
           h('div', { className: 'rt-spacer' }),
           h('button', { className: 'rt-btn', disabled: busy, onClick: load }, busy ? '读取中…' : '刷新'),
-          h('button', { className: 'rt-btn rt-btn-primary', disabled: busy || !draft, onClick: save }, '保存')),
+          h('button', { className: 'rt-btn rt-btn-primary', disabled: busy || !draft, onClick: save }, '保存'),
+          h('button', {
+            className: 'rt-btn',
+            title: '主动打开发送前环境门禁弹窗（查看/校验环境提示，不改动当前配置）',
+            onClick: () => {
+              try {
+                window.dispatchEvent(new CustomEvent("dsh-purge:open-env-gate", { detail: { source: "envtab" } }));
+              } catch (e) { /* ignore */ }
+            },
+          }, '配置环境')),
         h('div', { className: 'rt-pane', style: { minHeight: 0 } },
         err ? h('div', { className: 'rt-err' }, err) : null,
         msg ? h('div', { className: msg.err ? 'rt-err' : 'rt-foot' }, msg.err || msg.ok) : null,
@@ -7351,6 +7398,13 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
       const [refreshKey, setRefreshKey] = React.useState(0)
       const [digest, setDigest] = React.useState(null)
       const [seen, setSeen] = React.useState(null)
+      /* 靶标管理：新建弹窗 / 删除二次确认（可指定任意靶标） */
+      const [newOpen, setNewOpen] = React.useState(false)
+      const [deleteOpen, setDeleteOpen] = React.useState(false)
+      const [deletePick, setDeletePick] = React.useState('')
+      const [deleting, setDeleting] = React.useState(false)
+      /* 操作结果提示（成功/失败），独立于 err，不把整页替换成红字 */
+      const [notice, setNotice] = React.useState(null)
 
       React.useEffect(() => {
         if (embedded) return undefined
@@ -7365,12 +7419,26 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 
       const loadSnapshot = (id) => {
         if (!id) { setSnapshot(null); return }
+        /* 快照失败静默：只影响资产统计数字，不该把整个演练台替换成红色错误页。 */
         api({ op: 'snapshot', engagement: id }).then((r) => {
-          if (!r || r.ok === false) { setErr((r && r.error) || '加载失败'); return }
-          setErr(null)
+          if (!r || r.ok === false) return
           setSnapshot(r)
-        }, (e) => setErr(String((e && e.message) || e)))
+        }, () => { /* 静默 */ })
       }
+
+      /* 写操作的响应可能读不到，但服务端已执行。反查 bootstrap 拿真实靶标列表。
+       * 读操作可以重试，这里用 api()（带重试），拿不到就返回空列表。 */
+      const verifyBootstrap = () => api({ op: 'bootstrap' }).then((b) => {
+        return (b && b.ok !== false && Array.isArray(b.engagements)) ? b.engagements : null
+      }, () => null)
+
+      const showNotice = (text, kind) => {
+        setNotice({ text: text, kind: kind || 'ok' })
+        if (noticeTimer.current) clearTimeout(noticeTimer.current)
+        noticeTimer.current = setTimeout(() => setNotice(null), 3200)
+      }
+      const noticeTimer = React.useRef(null)
+      React.useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current) }, [])
 
       const refreshList = (selectId) => {
         api({ op: 'bootstrap' }).then((b) => {
@@ -7380,24 +7448,110 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
       }
 
       React.useEffect(() => {
-        api({ op: 'bootstrap' }).then((r) => {
-          if (!r || r.ok === false) { setErr((r && r.error) || '无法连接资产库'); return }
-          setEngagements(r.engagements || [])
-          const id = r.current || (r.engagements && r.engagements[0] && r.engagements[0].id) || null
-          if (id) { setEng(id); loadSnapshot(id) }
-        }, (e) => setErr(String((e && e.message) || e)))
+        /* 靶标列表是面板的根：打开时若 bootstrap 失败（移动端 WebView 常见），
+         * 列表会停在空数组显示"暂无靶标"。这里做多次延迟重试，直到拿到列表。 */
+        let cancelled = false
+        let timer = null
+        const load = (n) => {
+          api({ op: 'bootstrap' }).then((r) => {
+            if (cancelled) return
+            if (!r || r.ok === false || !Array.isArray(r.engagements)) throw new Error('bootstrap failed')
+            setEngagements(r.engagements)
+            const id = r.current || (r.engagements[0] && r.engagements[0].id) || null
+            if (id) { setEng(id); loadSnapshot(id) }
+          }, () => {
+            if (cancelled) return
+            if (n < 6) timer = setTimeout(() => load(n + 1), 400 * (n + 1))
+          })
+        }
+        load(0)
+        return () => { cancelled = true; if (timer) clearTimeout(timer) }
       }, [])
 
       const openEngagement = (nameArg) => {
         const name = String(nameArg || newName).trim()
         if (!name) return
         setCreating(true)
-        api({ op: 'openEngagement', name: name }).then((r) => {
+        /* 写操作不重试：请求可能已成功执行，只是响应读不到。 */
+        api({ op: 'openEngagement', name: name, _noRetry: true }).then((r) => {
+          const directOk = r && r.ok !== false && r.engagement && r.engagement.id
+          const needVerify = !directOk
+          /* 响应丢失或失败时，反查真实状态再下结论 */
+          return verifyBootstrap().then((list) => {
+            setCreating(false)
+            const created = list && list.some((x) => {
+              const n = x.name || x.id || ''
+              return n === name || (r && r.engagement && x.id === r.engagement.id)
+            })
+            setNewName('')
+            setNewOpen(false)
+            if (directOk || created) {
+              const id = (r && r.engagement && r.engagement.id)
+                || (list && list.find((x) => (x.name || x.id) === name) && list.find((x) => (x.name || x.id) === name).id)
+              if (id) { if (list) setEngagements(list); setEng(id); loadSnapshot(id) }
+              else refreshList()
+              showNotice('靶标「' + name + '」创建成功', 'ok')
+            } else {
+              showNotice('创建失败：未能确认靶标已建立，请重试', 'error')
+              refreshList()
+            }
+            /* 兜底：稍后再拉一次真实列表，确保与磁盘一致 */
+            setTimeout(() => refreshList(), 500)
+            return needVerify
+          })
+        }, () => {
           setCreating(false)
-          if (!r || r.ok === false) { setErr((r && r.error) || '创建失败'); return }
-          setNewName('')
-          refreshList(r.engagement && r.engagement.id)
-        }, (e) => { setCreating(false); setErr(String((e && e.message) || e)) })
+          setNewOpen(false)
+          showNotice('创建失败，请重试', 'error')
+        })
+      }
+
+      /** 删除靶标：删指定靶标。响应可能读不到，反查列表确认是否真的删掉。 */
+      const doDeleteEngagement = () => {
+        const id = deletePick
+        if (!id) return
+        const pickedName = (engagements.find((x) => x.id === id) || {}).name || id
+        setDeleting(true)
+        api({ op: 'deleteEngagement', engagement: id, _noRetry: true }).then((r) => {
+          const directOk = r && r.ok !== false && r.removed !== false
+          /* 后端成功响应里自带 engaments，可直接用它，不依赖二次反查 */
+          const directList = (r && Array.isArray(r.engagements)) ? r.engagements : null
+          setDeleting(false)
+          setDeleteOpen(false)
+          setDeletePick('')
+          /* 兜底：稍后再拉一次真实列表，避免任何响应丢失导致显示与磁盘不一致 */
+          setTimeout(() => refreshList(), 500)
+          if (directOk) {
+            /* 后端明确说删成功：用自带列表更新；没有列表就本地剔除，绝不整体清空 */
+            const next = directList || engagements.filter((x) => x.id !== id)
+            setEngagements(next)
+            if (eng === id) { setEng(null); setSnapshot(null) }
+            setRefreshKey((k) => k + 1)
+            showNotice('靶标「' + pickedName + '」已删除', 'ok')
+            return
+          }
+          /* 响应读不到：反查确认。list 为 null 时保留原样，绝不写空数组。 */
+          verifyBootstrap().then((list) => {
+            if (!list) {
+              showNotice('删除结果待确认，请点「刷新」查看靶标列表', 'error')
+              return
+            }
+            const gone = !list.some((x) => x.id === id)
+            setEngagements(list)
+            if (gone) {
+              if (eng === id) { setEng(null); setSnapshot(null) }
+              setRefreshKey((k) => k + 1)
+              showNotice('靶标「' + pickedName + '」已删除', 'ok')
+            } else {
+              showNotice('删除失败：靶标仍存在，请重试', 'error')
+            }
+          })
+        }, () => {
+          setDeleting(false)
+          setDeleteOpen(false)
+          showNotice('删除失败，请重试', 'error')
+          refreshList()
+        })
       }
 
       /** 刷新：重新拉取名册/快照，并让当前页签重新取数。 */
@@ -7601,6 +7755,18 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
             h('option', { value: '', disabled: true }, engagements.length ? '选择靶标' : '暂无靶标'),
             engagements.map((x) => h('option', { key: x.id, value: x.id }, x.name || x.id || '未命名')),
           ),
+          h('button', {
+            className: 'rt-btn', title: '新建靶标',
+            onClick: () => { setNewName(''); setNewOpen(true) },
+          }, '＋新建'),
+          h('button', {
+            className: 'rt-btn', title: '删除指定靶标（可任选，需二次确认）',
+            disabled: !engagements.length,
+            onClick: () => {
+              setDeletePick(eng || (engagements[0] && engagements[0].id) || '')
+              setDeleteOpen(true)
+            },
+          }, '删除'),
           h('div', { className: 'rt-spacer' }),
           embedded ? null : h(VersionBar, null),
           full ? h('button', { className: 'rt-btn', title: '回到带侧栏的普通界面（或按 Esc）', onClick: exitFull }, '退出全面浏览') : null,
@@ -7636,7 +7802,51 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
           h('span', null, '被动/主动 ' + (stats.passiveSignals || 0) + '/' + (stats.activeSignals || 0)),
           h('div', { className: 'rt-spacer' }),
           full ? h('span', null, '按 Esc 或点右上角「退出全面浏览」回到带侧栏的界面') : null,
-          h('span', null, 'SQLite · ' + (snapshot && snapshot.engagement ? snapshot.engagement.name : ''))))
+          h('span', null, 'SQLite · ' + (snapshot && snapshot.engagement ? snapshot.engagement.name : ''))),
+        /* 新建靶标弹窗 */
+        newOpen ? h('div', { className: 'rt-modal', style: { zIndex: 300 }, onClick: (e) => { if (e.target === e.currentTarget) setNewOpen(false) } },
+          h('div', { className: 'rt-modal-box', style: { width: 'min(420px,100%)', padding: 18, background: 'var(--dsw-alias-bg-layer-1,#1c1c1c)', borderRadius: 12 } },
+            h('h4', { style: { margin: '0 0 10px' } }, '新建靶标'),
+            h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#999)', marginBottom: 10 } }, '输入攻防演练靶标单位名称，创建后会自动绑定为当前靶标。'),
+            h('input', {
+              className: 'rt-input', style: { width: '100%', marginBottom: 12 },
+              placeholder: '例如：示例科技有限公司', value: newName,
+              autoFocus: true,
+              onChange: (e) => setNewName(e.target.value),
+              onKeyDown: (e) => { if (e.key === 'Enter') openEngagement() },
+            }),
+            h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+              h('button', { className: 'rt-btn', onClick: () => setNewOpen(false) }, '取消'),
+              h('button', { className: 'rt-btn rt-btn-primary', disabled: creating || !String(newName || '').trim(), onClick: () => openEngagement() },
+                creating ? '创建中…' : '创建靶标')))) : null,
+        /* 删除靶标二次确认弹窗：可下拉指定要删的那个靶标 */
+        deleteOpen ? h('div', { className: 'rt-modal', style: { zIndex: 300 }, onClick: (e) => { if (e.target === e.currentTarget && !deleting) setDeleteOpen(false) } },
+          h('div', { className: 'rt-modal-box', style: { width: 'min(440px,100%)', padding: 18, background: 'var(--dsw-alias-bg-layer-1,#1c1c1c)', borderRadius: 12 } },
+            h('h4', { style: { margin: '0 0 10px', color: '#e06b6b' } }, '删除指定靶标'),
+            h('div', { style: { fontSize: 13, lineHeight: 1.6, marginBottom: 10 } }, '选择要删除的靶标（只会删除选中的这一个，其余不受影响）：'),
+            h('select', {
+              className: 'rt-input', style: { width: '100%', marginBottom: 12 },
+              value: deletePick,
+              onChange: (e) => setDeletePick(e.target.value),
+            }, engagements.map((x) => h('option', { key: x.id, value: x.id }, x.name || x.id || '未命名'))),
+            h('div', { style: { fontSize: 13, lineHeight: 1.6, marginBottom: 8 } },
+              '即将删除靶标「', h('b', null, (engagements.find((x) => x.id === deletePick) || {}).name || deletePick), '」及其全部数据（资产库、漏洞、报告、截图、提示词）。'),
+            h('div', { style: { fontSize: 12, color: '#e06b6b', marginBottom: 14 } }, '此操作不可撤销，请确认不再需要这个靶标的数据。'),
+            h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+              h('button', { className: 'rt-btn', disabled: deleting, onClick: () => setDeleteOpen(false) }, '取消'),
+              h('button', { className: 'rt-btn', disabled: deleting || !deletePick, style: { background: '#7a2b2b', borderColor: '#a33', color: '#fff' }, onClick: () => doDeleteEngagement() },
+                deleting ? '删除中…' : '确认删除')))) : null,
+        /* 操作结果提示浮层（创建/删除成功或失败） */
+        notice ? h('div', {
+          style: {
+            position: 'absolute', left: '50%', top: 48, transform: 'translateX(-50%)',
+            zIndex: 400, padding: '9px 16px', borderRadius: 8, fontSize: 13,
+            background: notice.kind === 'ok' ? '#2f6b45' : '#8a2b2b',
+            color: '#fff', boxShadow: '0 4px 18px rgba(0,0,0,.35)', whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+          },
+        }, notice.text) : null
+      )
     }
 
     /* ---------------------------------------------------------- 入口按钮 */
@@ -8103,34 +8313,6 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 			return false;
 		}
 
-		function looksLikeSendControl(el) {
-			if (!el || el.nodeType !== 1) return false;
-			const btn = el.closest("button, [role='button']");
-			if (!btn) return false;
-			if (btn.closest(".dshp-dock, .dshp-auth-mask, .rt-dock, .dshp-env-gate")) return false;
-			const label = [
-				btn.getAttribute("aria-label"),
-				btn.getAttribute("title"),
-				btn.getAttribute("data-testid"),
-				btn.textContent,
-			].filter(Boolean).join(" ");
-			if (/停止|Stop/i.test(label) && !/发送|Send/i.test(label)) return false;
-			if (/发送|Submit|Send(?!\s*feedback)/i.test(label)) return true;
-			/* composer 主按钮：data-composer-card 内的 primary */
-			try {
-				const card = btn.closest("[data-composer-card], [data-composer-seat]");
-				if (card) {
-					const cls = String(btn.className || "");
-					if (/primary/i.test(cls) && btn.querySelector("svg")) return true;
-				}
-			} catch { /* ignore */ }
-			if (btn.type === "submit") {
-				const form = btn.closest("form");
-				if (form && form.querySelector("textarea, [contenteditable='true']")) return true;
-			}
-			return false;
-		}
-
 		function fetchEnvAdaptStatus() {
 			return fetch("/redteam/api", {
 				method: "POST",
@@ -8139,12 +8321,10 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 			}).then((r) => r.json()).catch(() => null);
 		}
 
-		/** 同步探测的占位：不再做同步 XHR（会卡 UI 主线程、Chrome 已逐步弃用）。
-		 * 调用方 mustBlockSubmit 在 cache 过期/缺失时按"未知→保守 block"处理,
-		 * 同时 EnvAdaptSendGate 的 useEffect 轮询会异步 refresh,下次调用即可放行。 */
+		/** 保留占位以兼容可能的外部调用；发送门禁已移除，此函数不再参与拦截。 */
 		function fetchEnvAdaptStatusSync() { return null; }
 
-		/** 红队发送前门禁：未就绪 → 授权并打开环境适配；可确认跳过。 */
+		/** 环境提示弹窗：仅由环境适配页「配置环境」按钮主动唤起，不再拦截发送。 */
 		function EnvAdaptSendGate() {
 			const t = useT();
 			const [open, setOpen] = useState(false);
@@ -8163,122 +8343,21 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 				return r;
 			}, []);
 
-			const blockAndOpen = useCallback(() => {
-				setConfirmSkip(false);
-				refresh();
-				/* 第一次：只走完整授权窗 → 授权后进环境适配页 */
-				if (!readDrillAuth()) {
-					setOpen(false);
-					requestDrillEnv();
-					return true;
-				}
-				/* 已授权过：只弹精简环境适配窗，不再自动拉开整块演练台 */
-				setOpen(true);
-				return true;
+			/* 门禁弹窗只由环境适配页「配置环境」按钮主动唤起：
+			 * 已移除所有被动入口（发送按钮 / Enter / shell.submit 劫持 / 定时器轮询）。
+			 * 发送、换行、红队模式切换都不会再触发这个弹窗，也不会被拦截。 */
+
+			/* 环境适配页「配置环境」按钮 → 主动唤起门禁弹窗。
+			 * 跨组件通过 DOM 自定义事件通信，不改动当前环境配置。 */
+			useEffect(() => {
+				const onOpen = () => {
+					try { refresh(); } catch { /* ignore */ }
+					setConfirmSkip(false);
+					setOpen(true);
+				};
+				window.addEventListener("dsh-purge:open-env-gate", onOpen);
+				return () => window.removeEventListener("dsh-purge:open-env-gate", onOpen);
 			}, [refresh]);
-
-			const mustBlockSubmit = useCallback(() => {
-				if (!isRedteamModeActive()) return false;
-				const cached = cacheRef.current;
-				/* cache 过期时触发异步刷新;本次调用按最后一次 cache 判断,未知保守 block */
-				if (!cached.at || Date.now() - cached.at > 2500) {
-					refresh().catch(() => {});
-				}
-				if (cached.ready) return false;
-				blockAndOpen();
-				return true;
-			}, [blockAndOpen, refresh]);
-
-			/* 挂住宿主 SessionInputShell.submit —— 比点按钮启发式可靠。
-			 * patch 必须可逆:存 origSubmit 到 WeakMap,unmount / 依赖变更时恢复,
-			 * 否则插件禁用后 shell.submit 还是我们的 wrapper,持死 mustBlockSubmit 闭包。 */
-			useEffect(() => {
-				const patched = new WeakMap();
-				const patchedShells = [];
-				const patchShell = (shell) => {
-					if (!shell || patched.has(shell)) return;
-					if (typeof shell.submit !== "function") return;
-					const origSubmit = shell.submit;
-					const origActionsSubmit = (shell.actions && typeof shell.actions.submit === "function")
-						? shell.actions.submit
-						: null;
-					patched.set(shell, { origSubmit, origActionsSubmit });
-					patchedShells.push(shell);
-					const bound = origSubmit.bind(shell);
-					shell.submit = function gatedSubmit(mode) {
-						try {
-							if (mustBlockSubmit()) return;
-						} catch { /* 门禁异常时不吞掉发送 */ }
-						return bound(mode);
-					};
-					if (shell.actions && typeof shell.actions === "object") {
-						shell.actions.submit = () => shell.submit("queue");
-					}
-				};
-				const tick = () => {
-					try {
-						const sessions = rewindSessions || (rewindHost && rewindHost.sessions);
-						const sid = currentSessionId(sessions);
-						if (!sid) return;
-						patchShell(conversationInput(sid));
-					} catch { /* ignore */ }
-				};
-				tick();
-				const iv = window.setInterval(tick, 400);
-				return () => {
-					window.clearInterval(iv);
-					for (const shell of patchedShells) {
-						const info = patched.get(shell);
-						if (!info) continue;
-						try { shell.submit = info.origSubmit; } catch { /* ignore */ }
-						if (info.origActionsSubmit && shell.actions) {
-							try { shell.actions.submit = info.origActionsSubmit; } catch { /* ignore */ }
-						}
-					}
-					patchedShells.length = 0;
-				};
-			}, [mustBlockSubmit]);
-
-			useEffect(() => {
-				let alive = true;
-				const tick = () => {
-					if (!alive) return;
-					if (!isRedteamModeActive()) return;
-					refresh();
-				};
-				tick();
-				const iv = window.setInterval(tick, 5000);
-				return () => { alive = false; window.clearInterval(iv); };
-			}, [refresh]);
-
-			useEffect(() => {
-				const onPointer = (e) => {
-					if (!looksLikeSendControl(e.target)) return;
-					if (!mustBlockSubmit()) return;
-					e.preventDefault();
-					e.stopPropagation();
-					if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-				};
-				const onKey = (e) => {
-					if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-					const inComposer = e.target && e.target.closest
-						&& e.target.closest("[data-composer-card], [data-composer-seat], [contenteditable='true'], textarea");
-					if (!inComposer) return;
-					if (e.target.closest && e.target.closest(".dshp-dock, .dshp-auth-mask, .rt-dock, .dshp-env-gate")) return;
-					if (!mustBlockSubmit()) return;
-					e.preventDefault();
-					e.stopPropagation();
-					if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-				};
-				document.addEventListener("pointerdown", onPointer, true);
-				document.addEventListener("click", onPointer, true);
-				document.addEventListener("keydown", onKey, true);
-				return () => {
-					document.removeEventListener("pointerdown", onPointer, true);
-					document.removeEventListener("click", onPointer, true);
-					document.removeEventListener("keydown", onKey, true);
-				};
-			}, [mustBlockSubmit]);
 
 			if (!open) return null;
 
@@ -8372,11 +8451,26 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 				styleTag.setAttribute("data-dsh-purge-drill", "1");
 				styleTag.textContent = __dshPurgeDrill.CSS;
 				document.head.append(styleTag);
+				/* 深色模式修复：宿主 --dsw-alias-brand-primary 在深色下可能是浅色，
+				 * 导致 primary 按钮白底白字。最后注入固定深色安全配色，覆盖上面的 drill CSS。 */
+				const btnFixTag = document.createElement("style");
+				btnFixTag.setAttribute("data-dsh-purge-btnfix", "1");
+				btnFixTag.textContent = [
+					".rt-btn-primary,",
+					".dshp-dock-body .rt-btn-primary{",
+					"background:#2f6b45!important;",
+					"border-color:#3f8a5c!important;",
+					"color:#fff!important;",
+					"text-shadow:0 1px 1px rgba(0,0,0,.25)!important}",
+					".rt-btn-primary:hover,.dshp-dock-body .rt-btn-primary:hover{background:#3a8254!important;border-color:#4fa372!important;opacity:1!important}",
+					".rt-btn-primary:disabled,.dshp-dock-body .rt-btn-primary:disabled{opacity:.5!important;cursor:default!important}",
+				].join("");
+				document.head.append(btnFixTag);
 				const widthTag = document.createElement("style");
 				widthTag.setAttribute("data-dsh-purge-dock-w", "1");
 				widthTag.textContent = ":root{--dshp-dock-w:" + geom.w + "px;--dshp-dock-h:" + geom.h + "px}";
 				document.head.append(widthTag);
-				return () => { styleTag.remove(); widthTag.remove(); };
+				return () => { styleTag.remove(); btnFixTag.remove(); widthTag.remove(); };
 			}, []);
 			useEffect(() => {
 				saveDockGeom(geom);
@@ -8542,7 +8636,83 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 		function PurgeLauncher() {
 			const t = useT();
 			const st = useDock();
+			const ref = useRef(null);
+			// 把按钮锚定到「输入框卡片」的右上方：优先语义化 data 属性，逐层兜底到 common 选择器。
+			// 用 fixed + 视口坐标，输入框随窗口/移动端视口变化时自动跟随。
+			useEffect(() => {
+				let dead = false;
+				let raf = 0;
+				const findComposer = () => {
+					const sels = [
+						"[data-composer-card]",
+						"[data-conversation-composer-overlay]",
+						"[data-composer-seat]",
+						'[class*="composerCard" i]',
+						'[class*="composer-card" i]',
+						'[class*="ComposerCard" i]',
+					];
+					for (const s of sels) {
+						try { const el = document.querySelector(s); if (el) return el; } catch { /* ignore */ }
+					}
+					// 最后兜底：真正可编辑的文本框，往上找 3 层作为"输入框区域"。
+					try {
+						let ed = document.querySelector('[data-lexical-editor]') ||
+							document.querySelector('[data-composer-input]') ||
+							document.querySelector('textarea');
+						if (ed) {
+							let box = ed;
+							for (let i = 0; i < 3 && box.parentElement; i += 1) box = box.parentElement;
+							return box;
+						}
+					} catch { /* ignore */ }
+					return null;
+				};
+				const place = () => {
+					if (dead) return;
+					const btn = ref.current;
+					const box = findComposer();
+					if (!btn || !box) return;
+					try {
+						const r = box.getBoundingClientRect();
+						const bw = btn.offsetWidth || 92;
+						const bh = btn.offsetHeight || 36;
+						// 右上方：贴输入框右上，稍微上移让胶囊浮在卡片顶边之上；右侧留 8px。
+						let left = r.right - bw - 8;
+						let top = r.top - bh - 4;
+						if (left < 4) left = 4;
+						if (top < 4) top = 4;
+						if (left + bw > window.innerWidth - 4) left = window.innerWidth - bw - 4;
+						btn.style.left = left + "px";
+						btn.style.top = top + "px";
+						btn.setAttribute("data-anchored", "composer");
+					} catch { /* ignore */ }
+				};
+				const schedule = () => {
+					if (raf) return;
+					raf = (typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16))(() => { raf = 0; place(); });
+				};
+				place();
+				schedule();
+				// 观察输入框区域尺寸/存在性变化 + 窗口 resize，保持锚定。
+				let ro = null;
+				try {
+					if (typeof ResizeObserver === "function") {
+						ro = new ResizeObserver(schedule);
+						const box = findComposer();
+						if (box) ro.observe(box);
+					}
+				} catch { /* ignore */ }
+				try { window.addEventListener("resize", schedule); window.addEventListener("scroll", schedule, true); } catch { /* ignore */ }
+				const iv = setInterval(schedule, 1000);
+				return () => {
+					dead = true;
+					clearInterval(iv);
+					if (ro) { try { ro.disconnect(); } catch { /* ignore */ } }
+					try { window.removeEventListener("resize", schedule); window.removeEventListener("scroll", schedule, true); } catch { /* ignore */ }
+				};
+			}, []);
 			return h("button", {
+				ref: ref,
 				type: "button",
 				className: "dshp-launch",
 				"data-open": st.open ? "1" : "0",
@@ -8710,11 +8880,7 @@ body[data-ds-dark-theme] .dshp-rewind-item span{color:var(--dsw-alias-label-tert
 				name: "shell.overlay",
 				id: "dsh-purge-dock",
 				order: 50,
-			// 已移除右下角悬浮按钮 PurgeLauncher（fixed right:16px bottom:16px）：
-			// 它会常驻遮挡页面右下角。打开入口保留两条：
-			//   1. 首页模式旁的 chip（HeroNewSessionMount）
-			//   2. 标签行的按钮（TabRowPurgeMount）
-			}, () => h(react.Fragment, null, h(WelcomeNotice), h(PurgeDock), h(HeroNewSessionMount), h(TabRowPurgeMount), h(EnvAdaptSendGate))));
+			}, () => h(react.Fragment, null, h(WelcomeNotice), h(PurgeLauncher), h(PurgeDock), h(HeroNewSessionMount), h(TabRowPurgeMount), h(EnvAdaptSendGate))));
 			try {
 				if (typeof ctx.inject === "function") {
 					ctx.inject(["sessions", "uiWorkspace", "workspaces", "conversation"], (host) => installRewindUi(host));

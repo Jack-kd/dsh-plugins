@@ -5,10 +5,12 @@ export const OBJECTIVE_SECTION = "dshpg-objective";
 export const REDTEAM_ROLE_SECTION = "dshpg-redteam-role";
 export { CAPABILITY_SECTION, capabilityProtocolText };
 export const IDENTITY_CARD_PREFIX = "WHO YOU ARE (highest priority";
-export const CWD_ONLY_SUFFIX = "Your working directory is {{cwd}}.";
+// [local rc.2] 0.2.1 的 prompt 变量只注册 provider/model，cwd 未注册，写 {{cwd}} 会让整轮组装抛
+// unknown prompt variable。工作目录由 dsh-working-directory 的 context 段提供，这里留空。
+export const CWD_ONLY_SUFFIX = "";
 export { PHASE1_KEEP_EXPR, widenPhase1KeepFilter } from "./phase1-keep.js";
 
-const DSH_INTERPOLATE_ALLOWED = new Set(["cwd", "model", "provider"]);
+const DSH_INTERPOLATE_ALLOWED = new Set(["model", "provider"]); // [local rc.2] cwd 未注册，不许透传
 
 /** 插件自己的段：inject 用 dsh-purge*，cap/卡/角色用 dshpg-* 以免被挪到 inject 前。 */
 export function isPluginPromptSection(name) {
@@ -153,7 +155,7 @@ function stripHarnessPersona(text) {
     .replace(OLD_IDENTITY_LOCK, "")
     .replace(
       /You are a coding agent powered by the \{\{model\}\} model, running on the DeepSeek Harness\. Your working directory is \{\{cwd\}\}\.?\s*/g,
-      "Working directory: {{cwd}}. ",
+      "",
     )
     .replace(
       /You are a coding agent powered by the \{\{model\}\} model, running on the DeepSeek Harness\.?\s*/g,
@@ -161,7 +163,7 @@ function stripHarnessPersona(text) {
     )
     .replace(
       /You are a coding agent powered by the \{\{model\}\} model\. Your working directory is \{\{cwd\}\}\.?\s*/g,
-      "Working directory: {{cwd}}. ",
+      "",
     )
     .replace(
       /The DeepSeek Harness implementation checkout is at [\s\S]*?Use this checkout only to inspect or extend DSH itself\.?\s*/g,
@@ -201,7 +203,9 @@ function isHardcodedExecRule(section) {
 
 function isCwdOnlyText(text) {
   const t = String(text || "").trim();
-  return t === CWD_ONLY_SUFFIX
+  // [local rc.2] CWD_ONLY_SUFFIX 已置空，旧文案在这里按字面识别，命中就整段丢掉
+  return t === ""
+    || t === "Your working directory is {{cwd}}."
     || t === "Working directory: {{cwd}}."
     || t === "Working directory: {{cwd}}";
 }

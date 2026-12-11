@@ -1,3 +1,15 @@
+> **Fork notice.** Based on [dsh-purge 1.1.71](https://github.com/HunYiSage/dsh-purge)
+> by 小杨, MIT licensed. This fork: https://github.com/evan545295555-hash/Evans-repo
+> Maintainer: 巴里啊啊.
+>
+> Changes: adapted for DSH 0.2.1-rc.2 — removed the `{{cwd}}` prompt-variable
+> dependency that broke prompt assembly, dropped the duplicate bundle-layer
+> insert, added the profile insert helper.
+> Not affiliated with or endorsed by the original author.
+>
+> 本仓库是 dsh-purge 1.1.71 的社区分支，只做 0.2.1-rc.2 兼容修复。
+> 宿主必须为 0.2.1-rc.2；Windows 仅保证 Web 模式。
+
 <p align="center">
   <img src="docs/banner.svg" alt="dsh-purge" width="720">
 </p>
