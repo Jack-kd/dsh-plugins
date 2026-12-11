@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.4</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.5</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.4/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.5/super-re-plugin.tgz`
+>
+> **v0.2.5**：安装弹窗三处体验优化——① 安装中时设置页只保留一个「查看进度」按钮（原来「查看进度」重复出现两个）；② 取消安装并选「保留续传 / 删除已下载」后弹窗立即关闭，不再停在「已取消」面板等手动关闭；③ 安装进度弹窗内新增内嵌胶囊（阶段 / 百分比 / 进度条 / 速度），并在输入框胶囊同步加入「镜像加速」提示——**仅当内置加速核心真实命中镜像时显示**（通过选路状态文件传真实 `via` host，直连/回落 curl/未确认一律不提示，绝不猜测）。
 >
 > **v0.2.4**：修复「内置镜像加速却不生效、装环境依旧慢」的根因——安装脚本的 `GHIDRA_MIRRORS`/`JADX_MIRRORS`/`APKTOOL_MIRRORS` 列表里的 URL **已套过一层镜像前缀**，传给内置加速核心后又被 `rewriteFor` 拼一次镜像 base，变成 `...gh.acmsz.top/https://gh.jjj.gv.uy/https://github.com/...` 的**双重/三重套娃 URL**，导致所有镜像候选失效、竞速全败、最终退化成 curl 单连接（50~90KB/s）。现给 `accel-download.mjs` 新增 `normalizeSourceUrl()`，进入选路前逐层剥掉已知镜像前缀还原成原始 GitHub URL；对裸 URL/其他调用方幂等。实测套前缀 URL 由 2 字节错误页恢复为正确内容（`via` 单层镜像），重新走回并发竞速 + 多线程分片 + 断点续传快路径。
 >

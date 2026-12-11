@@ -301,7 +301,15 @@ export function startInstall(pluginDir, tier, onProgress, onDone, opts = {}) {
     speedKBps: 0,
     lastTotalMB: 0,
     lastT: 0,
+    // 真实下载路线（由 install-rea-ghidra.sh → accel-download.mjs 写的 pick 状态文件提供）。
+    // 只在确为镜像时 viaMirror=true，前端据此显示「正在用镜像下载」，绝不猜。
+    viaMirror: false,
+    viaHost: null,
   }
+
+  // 安装开始前清理上次的选路状态，避免残留镜像提示误导（每次安装重新判定）
+  const PICK_STATE = process.env.REA_PICK_STATE || '/var/cache/rea-install/.accel-pick.json'
+  try { fs.rmSync(PICK_STATE, { force: true }) } catch { /* 无旧文件 */ }
 
   // 记录上一阶段的完成
   const markStageDone = (st) => { if (st && !state.stageDone.includes(st)) state.stageDone.push(st) }
@@ -338,6 +346,19 @@ export function startInstall(pluginDir, tier, onProgress, onDone, opts = {}) {
           state.downloadedMB = Math.round(bytes / 1048576)
         }
       }
+      // ── 真实镜像下载状态：读加速核心写的 pick 状态文件 ──
+      // 选路一旦完成即写入；只在 mirror=true 时向 UI 提示「正在用镜像下载」。
+      // 阶段切换时文件可能是上一段的残留，用 at 时间戳 + 当前阶段判断新鲜度：
+      // 只接受在本次安装启动后写入的记录。
+      try {
+        const raw = fs.readFileSync(PICK_STATE, 'utf8')
+        const pick = JSON.parse(raw)
+        if (pick && pick.at >= state.startedAt - 2000) {
+          state.viaMirror = pick.mirror === true
+          state.viaHost = pick.host || null
+        }
+      } catch { /* 文件不存在/解析失败：保持上次值，不显示镜像提示 */ }
+
       // 阶段已切到下一个且当前文件暂无时，percent 仍按 computePercent 推（把上一个工具
       // 计入已完成），保证总进度不倒退。
       state.percent = state.done ? 100 : p.percent
@@ -354,7 +375,13 @@ export function startInstall(pluginDir, tier, onProgress, onDone, opts = {}) {
       if (!line) continue
       const before = state.stage
       Object.assign(state, parseLine(line, state))
-      if (state.stage && before && state.stage !== before) { markStageDone(before); state.stageMB = 0 }
+      if (state.stage && before && state.stage !== before) {
+        markStageDone(before); state.stageMB = 0
+        // 阶段切换：清空上一阶段的镜像状态，等新阶段选路结果（新 pick 文件）再判定，
+        // 避免上一阶段的镜像 host 残留到下一阶段误报。
+        state.viaMirror = false; state.viaHost = null
+        try { fs.rmSync(PICK_STATE, { force: true }) } catch { /* no-op */ }
+      }
 
       // curl 进度行：形如 "  45  234M   45  234M    0     0  1234k ..."
       const pm = line.match(/(\d{1,3})\s+\d+(?:\.\d+)?[kKMGT]?\s+(\d{1,3})?/)

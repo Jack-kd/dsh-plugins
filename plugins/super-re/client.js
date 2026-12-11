@@ -136,6 +136,26 @@
 .reaSettingName{font-size:14px;line-height:20px;font-weight:500}
 .reaSettingDesc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);margin-top:2px}
 .reaOk{color:var(--dsw-alias-state-success-primary,#2ea043);font-size:13px}
+/* 弹窗内嵌胶囊：比输入框胶囊更宽、信息更全，含真实镜像下载提示 */
+.reaDlgPill{margin:12px 0 2px;padding:11px 13px;border-radius:var(--dsw-radius-lg,12px);
+  border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent),
+  color-mix(in srgb,var(--dsw-alias-state-business-primary) 3%,transparent))}
+.reaDlgPillHead{display:flex;align-items:center;gap:8px;min-width:0}
+.reaDlgPillHead .reaDot{flex:none}
+.reaDlgPillTitle{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);white-space:nowrap}
+.reaDlgPillStage{flex:1;min-width:0;font-size:12px;color:var(--dsw-alias-state-business-primary,#1668dc);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reaDlgPillPct{flex:none;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}
+.reaDlgPillBar{margin-top:9px;height:6px;border-radius:3px;background:var(--dsw-alias-bg-overlay);overflow:hidden}
+.reaDlgPillBarIn{height:100%;border-radius:3px;background:var(--dsw-alias-state-business-primary,#1668dc);transition:width .4s ease}
+.reaDlgPillMeta{margin-top:7px;font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-tertiary)}
+/* 镜像提示徽标：仅当加速核心真实命中镜像时显示 */
+.reaViaBadge{display:inline-flex;align-items:center;gap:4px;margin-top:7px;padding:3px 9px;border-radius:999px;
+  font-size:11px;font-weight:600;line-height:16px;
+  color:var(--dsw-alias-state-success-primary,#2ea043);
+  background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#2ea043) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary,#2ea043) 40%,transparent)}
         `
 
         const S = {
@@ -155,6 +175,9 @@
           pillBarInner: 'reaPillBarInner', pillBarTotal: 'reaPillBarTotal', pillBarStage: 'reaPillBarStage',
           pillBarIn: 'reaPillBarIn', pillPct: 'reaPillPct', pillMeta: 'reaPillMeta',
           indet: 'reaIndet',
+          dlgPill: 'reaDlgPill', dlgPillHead: 'reaDlgPillHead', dlgPillTitle: 'reaDlgPillTitle',
+          dlgPillStage: 'reaDlgPillStage', dlgPillPct: 'reaDlgPillPct', dlgPillBar: 'reaDlgPillBar',
+          dlgPillBarIn: 'reaDlgPillBarIn', dlgPillMeta: 'reaDlgPillMeta', viaBadge: 'reaViaBadge',
         }
 
         // ---------------- 组件清单定义（数据驱动，便于联动） ----------------
@@ -406,6 +429,38 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
                 }, mode === 'manage' ? '关闭' : '稍后再说'))))
         }
 
+        // ================= 弹窗内嵌胶囊 =================
+        // 复用输入框胶囊的视觉语言，但为弹窗重新排版（更宽、单行头 + 进度条 + 元信息）。
+        // 镜像提示只在 state.viaMirror===true（加速核心真实确认命中镜像）时显示，
+        // 绝不根据 URL 或配置猜测 —— 直连/未确认时不显示。
+        function DialogPill({ state }) {
+          const pct = Math.max(0, Math.min(100, (state && state.percent) || 0))
+          const stageName = (state && state.stageLabel) || '准备环境'
+          const kbps = (state && state.speedKBps) || 0
+          const speedText = kbps <= 0 ? null : (kbps >= 1024
+            ? (kbps / 1024).toFixed(1) + ' MB/s' : Math.max(1, Math.round(kbps)) + ' KB/s')
+          const doneMB = (state && state.doneMB) || 0
+          const totalMB = (state && state.totalMB) || 0
+          const viaMirror = !!(state && state.viaMirror)
+          const viaHost = (state && state.viaHost) || null
+          return h('div', { className: S.dlgPill, role: 'status', 'aria-live': 'polite' },
+            h('div', { className: S.dlgPillHead },
+              h('span', { className: S.dot }),
+              h('span', { className: S.dlgPillTitle }, state && state.installing ? '正在下载' : '安装进度'),
+              h('span', { className: S.dlgPillStage }, stageName),
+              h('span', { className: S.dlgPillPct }, pct + '%')),
+            h('div', { className: S.dlgPillBar },
+              h('div', { className: S.dlgPillBarIn, style: { width: pct + '%' } })),
+            (doneMB > 0 || speedText)
+              ? h('div', { className: S.dlgPillMeta },
+                  '已下载 ' + fmt(doneMB) + ' / ' + fmt(totalMB) + ' MB' + (speedText ? ' · ' + speedText : ''))
+              : null,
+            // 真实镜像提示徽标：仅加速核心确认 via 是镜像时才出现
+            viaMirror
+              ? h('div', { className: S.viaBadge }, '⚡ 正在通过镜像' + (viaHost ? ' ' + viaHost : '') + ' 加速下载')
+              : null)
+        }
+
         // ================= 进度详情面板 =================
         function ProgressPanel({ state, onCancelKeep, onCancelClean, onClose }) {
           const [askCancel, setAskCancel] = React.useState(false)
@@ -422,9 +477,11 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
             ...(withGhidra ? [{ key: 'ghidra', name: 'Ghidra ' + ((state.versions && state.versions.ghidra) || DEFAULT_VERSIONS.ghidra) }, { key: 'decompiler', name: 'arm64 反编译器' }] : []),
           ]
           const done = state.doneStages || []
-          // 取消动作后**立即关闭确认框**（旧版点了保留/删除后 askCancel 仍为 true，
-          // 按钮卡在确认态，用户以为没生效）
-          const doCancel = (fn) => () => { setAskCancel(false); fn() }
+          // 取消动作（保留续传 / 删除已下载）执行后**立即关闭整个弹窗**：
+          // 用户已经选择了处理方式，进度面板继续停留没有意义（旧版还停在
+          // 「已取消安装，部分已保留」的面板里，需手动点关闭，体验割裂）。
+          // 同步 setAskCancel(false) 防止确认框残留，再 onClose 收起面板。
+          const doCancel = (fn) => () => { setAskCancel(false); onClose(); fn() }
           return h('div',
             // 点遮罩(面板外空白)关闭详情面板(同步、不取消安装)，行为一致且自然。
             { className: S.overlay, role: 'dialog', 'aria-modal': 'true', onClick: onClose },
@@ -436,6 +493,8 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
                   + (state.stageLabel ? ' · ' + state.stageLabel : '')
                   + (state.doneMB ? ' · ' + fmt(state.doneMB) + ' / ' + fmt(state.totalMB || 0) : ''))),
               h('div', { className: S.body },
+                // 弹窗内嵌胶囊：进度概览 + 真实镜像下载提示（仅确认镜像时显示）
+                h(DialogPill, { state }),
                 h('div', { className: S.bar, style: { height: '6px' } },
                   h('div', { className: S.barIn, style: { width: pct + '%' } })),
                 h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginTop: '6px' } },
@@ -566,6 +625,12 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
                 // 底部元信息：已下载体积 + 下载速度
                 speedText ? h('div', { className: S.pillMeta },
                   '已下载 ' + fmt(doneMB || stageMB) + ' / ' + fmt(totalMB || stageTotal) + ' MB · ' + speedText)
+                  : null,
+                // 真实镜像提示：加速核心确认命中镜像才显示（viaMirror=true），直连不显示
+                (state && state.viaMirror)
+                  ? h('div', { className: S.pillMeta,
+                      style: { color: 'var(--dsw-alias-state-success-primary,#2ea043)', fontWeight: 600 } },
+                      '⚡ 镜像加速 ' + ((state && state.viaHost) || ''))
                   : null)))
         }
 
@@ -601,12 +666,12 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
             desc = 'REA 约 ' + basicMB + ' MB（APK）/ ' + fullMB + ' MB（+原生）'
             primary = h('button', { className: S.btn + ' ' + S.btnPrimary, onClick: onOpenDialog }, '安装环境')
           }
-          // 需求2：环境**无论是否装好**，都始终能点开按径查看详情/重新安装。
-          //「查看环境」恒在；只有安装中才退化为「查看进度」。
-          const viewBtn = h('button', {
+          // 「查看环境」在非安装态恒在；安装态时 primary 已是「查看进度」，
+          // 这里若再造一个「查看进度」会出现两个重复按钮 —— 安装态直接隐藏它。
+          const viewBtn = installing ? null : h('button', {
             className: S.btn + ' ' + S.btnGhost,
-            onClick: installing ? onOpenDetail : onOpenDialog,
-          }, installing ? '查看进度' : '查看环境')
+            onClick: onOpenDialog,
+          }, '查看环境')
           return h('div', { className: S.settingRow },
             h('div', { className: S.settingText },
               h('div', { className: S.settingName }, '超级逆向 · SUPER-RE'),

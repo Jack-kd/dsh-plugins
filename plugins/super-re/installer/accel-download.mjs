@@ -846,6 +846,7 @@ export async function runDownload(url, {
   prefer = 'smart',     // 下载优先策略：'mirror' | 'smart' | 'direct'
   signal,
   onProgress,           // 可选：进度上报回调 ({ doneB, totalB, kbPerSec })
+  onPicked,             // 可选：选路完成回调 ({ via, size, rangeOk })，via 为真实命中的镜像 base 或 'direct'
 } = {}) {
   const t0 = Date.now();
   const pref = normalizePrefer(prefer);
@@ -899,6 +900,11 @@ export async function runDownload(url, {
 
   // 先探测拿 size（供选路判断小文件、以及分片决策）；选路用同一轮探测结果避免重复请求
   const picked = await pick(url, { rule, directOnly: !rule, signal, prefer: pref });
+  // 选路完成即上报真实命中路线：上层据此显示「正在用镜像下载」，只有确为镜像才提示。
+  // via 是镜像 base（如 https://gh.acmsz.top/）或 'direct'/'direct(fallback)'。
+  try {
+    if (typeof onPicked === 'function') onPicked({ via: picked.via, size: picked.size, rangeOk: picked.rangeOk });
+  } catch { /* 上报失败不影响下载 */ }
   let size = picked.size;
   if (!size) size = await getSize(picked.u, signal);
 
@@ -1169,8 +1175,22 @@ async function cliMain(argv) {
     }
   };
 
+  // 选路状态文件：选路一旦确定就写入真实命中路线，供上层显示「正在用镜像下载」。
+  // 只有确为镜像（via 是 http(s) 开头的镜像 base）才写 mirror=true，直连写 false。
+  const pickFile = args['pick-file'] || null;
+  const writePick = (info) => {
+    if (!pickFile) return;
+    try {
+      const isMirror = /^https?:\/\//i.test(String(info.via || ''));
+      const host = isMirror ? (() => { try { return new URL(info.via).host; } catch { return ''; } })() : '';
+      fs.writeFileSync(pickFile, JSON.stringify({
+        mirror: isMirror, host, via: info.via || '', at: Date.now(),
+      }));
+    } catch { /* 写不了不影响下载 */ }
+  };
+
   try {
-    const r = await runDownload(url, { out, threads, prefer, onProgress });
+    const r = await runDownload(url, { out, threads, prefer, onProgress, onPicked: writePick });
     console.log(`OK ${r.bytes} bytes via=${r.via}`);
     process.exit(0);
   } catch (e) {

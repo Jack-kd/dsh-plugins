@@ -465,6 +465,9 @@ export function apply(ctx) {
     ui.stageTotalMB = p.stageTotalMB || 0
     ui.stageProgressible = p.stageProgressible ?? false
     ui.speedKBps = p.speedKBps || 0
+    // 真实下载路线：只有加速核心确认命中镜像时才为 true，前端据此显示镜像提示。
+    ui.viaMirror = p.viaMirror === true
+    ui.viaHost = p.viaHost || null
     if (p.tier) ui.targetTier = p.tier
     ui.doneStages = Array.isArray(p.stageDone) ? p.stageDone : []
   }
@@ -643,6 +646,8 @@ export function apply(ctx) {
           stageTotalMB: ui.stageTotalMB || 0,
           stageProgressible: ui.stageProgressible ?? false,
           speedKBps: ui.speedKBps || 0,
+          viaMirror: ui.viaMirror === true,
+          viaHost: ui.viaHost || null,
           logTail: ui.logTail,
           lastError: ui.lastError,
           dismissed: ui.dismissed,
@@ -839,6 +844,9 @@ export function apply(ctx) {
       stageTotalMB: (p && p.stageTotalMB) || ui.stageTotalMB || 0,
       stageProgressible: (p && p.stageProgressible) ?? ui.stageProgressible ?? false,
       speedKBps: (p && p.speedKBps) || ui.speedKBps || 0,
+      // 真实镜像下载状态（加速核心确认命中镜像才为 true）
+      viaMirror: (p && p.viaMirror) === true || ui.viaMirror === true,
+      viaHost: (p && p.viaHost) || ui.viaHost || null,
       targetTier: ui.targetTier || null,
       doneStages: ui.doneStages || [],
       logTail: (p && p.logTail) || ui.logTail || [],

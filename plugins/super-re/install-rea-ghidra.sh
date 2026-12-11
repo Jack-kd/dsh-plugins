@@ -194,7 +194,14 @@ accel_download() {
   # 允许用户禁用（排查问题时用 SUPER_RE_NO_ACCEL=1）
   [[ "${SUPER_RE_NO_ACCEL:-0}" == "1" ]] && return 1
   log "  加速下载（多线程+动态选路）：$(basename "${out}")"
-  node "${ACCEL_JS}" --url "${url}" --out "${out}" --threads "${ACCEL_THREADS:-8}" --prefer mirror
+  # 选路状态文件：加速核心选路完成后写入真实命中路线（mirror=true/false + host）。
+  # install-manager 轮询此文件，仅在确为镜像时向 UI 显示「正在用镜像下载」。
+  # 每次下载开始先删除旧状态：若本次加速失败回落 curl，就不会残留上一阶段的镜像提示
+  # （curl 回落时不提示——无法确认其最终路线，宁可不报也不误报）。
+  local pick_file="${REA_PICK_STATE:-/var/cache/rea-install/.accel-pick.json}"
+  mkdir -p "$(dirname "${pick_file}")" 2>/dev/null || true
+  rm -f "${pick_file}" 2>/dev/null || true
+  node "${ACCEL_JS}" --url "${url}" --out "${out}" --threads "${ACCEL_THREADS:-8}" --prefer mirror --pick-file "${pick_file}"
 }
 
 download_resume() {
