@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.3</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.4</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.3/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.4/super-re-plugin.tgz`
+>
+> **v0.2.4**：修复「内置镜像加速却不生效、装环境依旧慢」的根因——安装脚本的 `GHIDRA_MIRRORS`/`JADX_MIRRORS`/`APKTOOL_MIRRORS` 列表里的 URL **已套过一层镜像前缀**，传给内置加速核心后又被 `rewriteFor` 拼一次镜像 base，变成 `...gh.acmsz.top/https://gh.jjj.gv.uy/https://github.com/...` 的**双重/三重套娃 URL**，导致所有镜像候选失效、竞速全败、最终退化成 curl 单连接（50~90KB/s）。现给 `accel-download.mjs` 新增 `normalizeSourceUrl()`，进入选路前逐层剥掉已知镜像前缀还原成原始 GitHub URL；对裸 URL/其他调用方幂等。实测套前缀 URL 由 2 字节错误页恢复为正确内容（`via` 单层镜像），重新走回并发竞速 + 多线程分片 + 断点续传快路径。
 >
 > **v0.2.3**：修 `install-craft.sh` 里**重复请求 SHA256 文件两次**的问题（第一行取值没赋给变量、纯浪费一次网络，DNS 慢时等于多等一倍），现在只请求一次。同时实测确认内置加速核心的 DNS 优化已生效：小包 0.2~0.7s、craft 62MB **9.4s**、Ghidra 543MB **约 75s**（峰值 10.1MB/s，SHA256 与官方一致）。
 >

@@ -272,6 +272,50 @@ export function matchRule(url, rules) {
   return null;
 }
 
+// ── 还原被镜像代理包裹过的 URL（修复「双重镜像前缀」）────────────────────
+// 背景：install-rea-ghidra.sh 的 GHIDRA_MIRRORS / JADX_MIRRORS / APKTOOL_MIRRORS
+// 数组里的 URL **已经套了一层镜像前缀**（如 https://gh.acmsz.top/https://github.com/...），
+// 而 download_resume → accel_download 又把这种 URL 直接传进来。runDownload 内的
+// matchRule 正则仍会命中其中的 github.com/，于是 pick() 的 rewriteFor 再把镜像 base
+// 拼一遍 → https://gh.jjj.gv.uy/https://gh.acmsz.top/https://github.com/... 双重/三重前缀。
+// 结果：所有镜像候选都是套娃 URL，竞速全败 → 回退直连兜底也失败 → 最终退化成 curl
+// 单连接（50~90KB/s），这就是「内置了镜像却依旧慢」的根因。
+//
+// 解法：进入选路前把已知镜像前缀逐层剥掉，还原成原始 GitHub URL 再走正常竞速。
+// 对本来就是原始 URL（gh-accel 插件直接传入）幂等，不改动。
+export function normalizeSourceUrl(url, rules = DEFAULT_RULES) {
+  let cur = String(url || '');
+  const bases = [];
+  for (const r of rules || []) {
+    if (!r || r.style !== 'prefix' || !Array.isArray(r.mirrors)) continue;
+    for (const m of r.mirrors) {
+      try {
+        const b = String(m).replace(/\/+$/, '');
+        if (/^https?:\/\//i.test(b)) bases.push(b);
+      } catch { /* no-op */ }
+    }
+  }
+  // 长前缀优先，避免短 base 先匹配导致剥不干净
+  bases.sort((a, b) => b.length - a.length);
+
+  let changed = true;
+  for (let i = 0; i < 6 && changed; i++) {   // 6 层防御异常嵌套
+    changed = false;
+    for (const b of bases) {
+      if (cur === b || cur.startsWith(b + '/')) {
+        const rest = cur.slice(b.length).replace(/^\/+/, '');
+        // 只有剥出来仍是完整 http(s) URL 才认（防止把普通路径误剥）
+        if (/^https?:\/\//i.test(rest)) {
+          cur = rest;
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  return cur;
+}
+
 async function httpGet(url, { headers = {}, followRedirects = 5, signal, timeoutMs = CONNECT_TIMEOUT, headersOnlyTimeout = false } = {}) {
   // ── 用快速 DNS 解析出的 IP 直连，绕开系统的慢 resolver（实测 5.1s → 30ms）──
   // 保留 servername 供 TLS SNI、Host 头供虚拟主机路由，语义等价于直连域名。
@@ -805,6 +849,10 @@ export async function runDownload(url, {
 } = {}) {
   const t0 = Date.now();
   const pref = normalizePrefer(prefer);
+  // 还原被 install-rea-ghidra.sh 套过一层的镜像前缀，避免选路时二次拼接成套娃 URL。
+  // 显式 mirror 场景下同样需要先还原原文，再按用户指定镜像重写。
+  const srcUrl = normalizeSourceUrl(url, rules);
+  url = srcUrl;
   // 目标路径的父目录必须存在，否则「分片全部下完、进度走满」之后，
   // 写最终文件时才会抛 ENOENT（实测表现为「进度条走完却卡住/报错」）。
   // 这里在开始下载前就把父目录建好。
