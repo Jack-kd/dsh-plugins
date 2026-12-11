@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.8</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.9</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.8/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.9/super-re-plugin.tgz`
+>
+> **v0.2.9**：Craft Anything 安装也有可视化进度了。旧版 REA 装完接 Craft 时，顶层 installing 已 false、界面显示「已就绪」，只有一行「Craft Anything 安装中」纯文字，没有进度条/百分比/速度/日志。根因是 Craft 进度在 `state.craft.*` 里而进度面板/胶囊/设置页元件只读顶层字段。现 `effectiveState()` 在 Craft 安装时把 craft.* 映射到顶层，三处 UI 复用同一套可视化进度条+实时速度（按 tar.gz 文件增量算）+日志+Craft 专用标题/阶段列表；并修正 v0.2.7 自愈逻辑避免误清 Craft 进度。
 >
 > **v0.2.8**：**大幅提速 Ghidra 543MB 下载**——根因是分片策略：旧版把大文件切成 2MB/片=272 个独立 Range 请求，每个有固定 TTFB 5~9s，被并发闸门排队放大成龟速（实测 37 片就花 3 分钟、速度 309KB/s 且持续掉）。改为 32MB/片=17 片，固定开销减少 16 倍。实测：网络好时单连接可达 8.66MB/s，优化后 Ghidra 全程稳定 4~10MB/s，**从启动到装完约 1 分钟**（旧版光下载就 3~4 分钟），sha256 与官方一致、反编译器 healthy。同时清理了异常中断残留的 ghaccel 临时分片目录。
 >

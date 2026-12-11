@@ -438,6 +438,7 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
         function DialogPill({ state }) {
           const pct = Math.max(0, Math.min(100, (state && state.percent) || 0))
           const stageName = (state && state.stageLabel) || '准备环境'
+          const isCraft = !!(state && state.isCraft)
           const kbps = (state && state.speedKBps) || 0
           const speedText = kbps <= 0 ? null : (kbps >= 1024
             ? (kbps / 1024).toFixed(1) + ' MB/s' : Math.max(1, Math.round(kbps)) + ' KB/s')
@@ -450,12 +451,16 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
           // 或「跑 npm 安装」，这里给出动态文字，明确告诉用户后台在做什么。
           const stalled = !!(state && state.installing) && kbps <= 0
           const stageHint = stalled
-            ? (/npm|rea-agents/i.test(stageName) ? '正在安装组件（npm，请稍候）…' : '正在连接并测速镜像，选择最快线路…')
+            ? (isCraft ? '正在下载并配置 Craft Anything（321 个工具）…'
+                : /npm|rea-agents/i.test(stageName) ? '正在安装组件（npm，请稍候）…'
+                : '正在连接并测速镜像，选择最快线路…')
             : null
           return h('div', { className: S.dlgPill, role: 'status', 'aria-live': 'polite' },
             h('div', { className: S.dlgPillHead },
               h('span', { className: S.dot }),
-              h('span', { className: S.dlgPillTitle }, state && state.installing ? (stalled ? '正在准备' : '正在下载') : '安装进度'),
+              h('span', { className: S.dlgPillTitle },
+                (state && state.installing) ? (stalled ? '正在准备' : '正在下载') : '安装进度',
+                isCraft ? ' Craft' : ''),
               h('span', { className: S.dlgPillStage }, stageName),
               h('span', { className: S.dlgPillPct }, pct + '%')),
             h('div', { className: S.dlgPillBar },
@@ -488,6 +493,13 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
             ...(withGhidra ? [{ key: 'ghidra', name: 'Ghidra ' + ((state.versions && state.versions.ghidra) || DEFAULT_VERSIONS.ghidra) }, { key: 'decompiler', name: 'arm64 反编译器' }] : []),
           ]
           const done = state.doneStages || []
+          const isCraft = !!state.isCraft
+          // Craft 安装用它自己的阶段列表（下载/解压/注册），不套 REA 的 JDK/rea-agents/JADX 列表。
+          const craftStages = [
+            { key: 'craft-dl', name: '下载 Craft Anything 包' },
+            { key: 'craft-setup', name: '解压并注册 321 个工具' },
+          ]
+          const shownStages = isCraft ? craftStages : stages
           // 取消动作（保留续传 / 删除已下载）执行后**立即关闭整个弹窗**：
           // 用户已经选择了处理方式，进度面板继续停留没有意义（旧版还停在
           // 「已取消安装，部分已保留」的面板里，需手动点关闭，体验割裂）。
@@ -498,7 +510,7 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
             { className: S.overlay, role: 'dialog', 'aria-modal': 'true', onClick: onClose },
             h('div', { className: S.dialog, onClick: (e) => e.stopPropagation() },
               h('div', { className: S.head },
-                h('h2', { className: S.title }, '⚙ REA 逆向环境 · 安装进度'),
+                h('h2', { className: S.title }, isCraft ? '⚙ Craft Anything · 安装进度' : '⚙ REA 逆向环境 · 安装进度'),
                 h('p', { className: S.sub },
                   (state.installing ? '正在后台安装' : '安装已结束')
                   + (state.stageLabel ? ' · ' + state.stageLabel : '')
@@ -510,7 +522,7 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
                   h('div', { className: S.barIn, style: { width: pct + '%' } })),
                 h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginTop: '6px' } },
                   pct + '%' + (state.source ? ' · 当前源 ' + String(state.source).replace(/^https?:\/\//, '').split('/')[0] : '')),
-                h('div', { className: S.stages }, stages.map((s) => {
+                h('div', { className: S.stages }, shownStages.map((s) => {
                   const isDone = done.includes(s.key)
                   const isCur = state.stageLabel && s.name.indexOf(String(state.stageLabel).split(' ')[0]) === 0
                   return h('div', { key: s.key, className: S.stage + (isDone ? ' ' + S.stageDone : '') },
@@ -645,8 +657,42 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
                   : null)))
         }
 
+        // ================= 展示用状态归一化 =================
+        // Craft 安装的进度在 state.craft.* 里，而进度面板/胶囊/设置页元件都读顶层字段。
+        // 旧版只看顶层 installing（REA 的），所以 REA 装完接 Craft 时：顶层 installing=false，
+        // 界面显示「已就绪」，只有一行「Craft Anything 安装中」纯文字，没有任何进度条。
+        // 这里在「REA 未在装、Craft 在装」时把 craft.* 映射到顶层，让三处 UI 复用同一套
+        // 可视化进度条/速度/日志，并打 isCraft 标记供组件切换文案。
+        function effectiveState(state) {
+          const s = state || {}
+          const c = s.craft || {}
+          const reaInstalling = !!s.installing
+          const craftInstalling = !!c.installing
+          if (!reaInstalling && craftInstalling) {
+            return {
+              ...s,
+              installing: true,
+              isCraft: true,
+              percent: c.percent || 0,
+              stageLabel: c.stageLabel || 'Craft Anything',
+              source: c.source || null,
+              logTail: c.logTail || [],
+              // Craft 走 install-craft.sh：下载 tar.gz 到 CRAFT_DEST，进度按该文件算；
+              // 总量约 65MB（CRAFT_MB），让 stage 进度条可用（stageProgressible=false 时走跑马灯）。
+              stageMB: c.stageMB || 0,
+              stageTotalMB: c.stageTotalMB || 0,
+              stageProgressible: !!c.stageProgressible,
+              speedKBps: c.speedKBps || 0,
+              viaMirror: !!c.viaMirror,
+              viaHost: c.viaHost || null,
+            }
+          }
+          return s
+        }
+
         // ================= 设置页入口 =================
-        function SettingsRow({ state, onOpenDialog, onOpenDetail, onInstallFull, onInstallBasic }) {
+        function SettingsRow({ state: rawState, onOpenDialog, onOpenDetail, onInstallFull, onInstallBasic }) {
+          const state = effectiveState(rawState)
           const tier = (state && state.tier) || 'none'
           const sizes = (state && state.sizes) || DEFAULT_SIZES
           const basicMB = (sizes.jdk || 0) + (sizes.rea || 0) + (sizes.jadx || 0) + (sizes.apktool || 0)
@@ -807,7 +853,7 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
             let content
             if (ui.detail) {
               content = h(ProgressPanel, {
-                state,
+                state: effectiveState(state),
                 onClose: () => push({ detail: false }),
                 onCancelKeep: cancelKeep,
                 onCancelClean: cancelClean,
@@ -848,7 +894,7 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
               : null
             if (!state && !activity) return null
             return h(ProgressPill, {
-              state: state || {},
+              state: effectiveState(state || {}),
               activity: activity || {},
               onOpen: () => push({ detail: true }),
             })

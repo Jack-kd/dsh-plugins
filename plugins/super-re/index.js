@@ -446,7 +446,9 @@ export function apply(ctx) {
   // 在「磁盘未在装 + 无活跃进程」时主动清空内存进度残留，让 UI 自愈。
   // 由 refreshFromDisk 与 snapshot 共同调用（snapshot 每次 HTTP GET 都走，保证定期自愈）。
   const healStaleProgress = () => {
-    if (!isInstalling() && detectState(__dirname).installing !== true && ui.installing) {
+    // Craft 安装时 ui.installing 由 syncCraftProgress 置 true，但 REA 进程/磁盘都是 false，
+    // 不能被误判为「异常中断残留」而清掉；用 craftInstalling 守护。
+    if (!ui.craftInstalling && !isCraftInstalling() && !isInstalling() && detectState(__dirname).installing !== true && ui.installing) {
       ui.installing = false
       ui.percent = 0
       ui.stageLabel = null
@@ -500,6 +502,11 @@ export function apply(ctx) {
     ui.craftStageLabel = p.stageLabel || p.stage || null
     ui.craftSource = p.source
     ui.craftLogTail = p.logTail || []
+    // v0.2.9：透传速度/阶段进度，供前端胶囊和进度面板显示实时下载速度
+    ui.craftSpeedKBps = p.speedKBps || 0
+    ui.craftStageMB = p.stageMB || 0
+    ui.craftStageTotalMB = p.stageTotalMB || 0
+    ui.craftStageProgressible = p.stageProgressible !== false
     ui.installing = true
   }
 
@@ -893,6 +900,10 @@ export function apply(ctx) {
           source: (cp && cp.source) || ui.craftSource || null,
           logTail: (cp && cp.logTail) || ui.craftLogTail || [],
           error: (cp && cp.error) || ui.lastError || null,
+          speedKBps: (cp && cp.speedKBps) || ui.craftSpeedKBps || 0,
+          stageMB: (cp && cp.stageMB) || ui.craftStageMB || 0,
+          stageTotalMB: (cp && cp.stageTotalMB) || ui.craftStageTotalMB || 0,
+          stageProgressible: cp ? cp.stageProgressible !== false : !!ui.craftStageProgressible,
         }
       })(),
     }

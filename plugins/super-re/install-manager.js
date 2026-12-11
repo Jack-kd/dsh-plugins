@@ -518,6 +518,7 @@ export function startCraftInstall(pluginDir, onProgress, onDone) {
     stageDone: [],
     source: null,
     percent: 0,
+    speedKBps: 0,
     startedAt: Date.now(),
     logTail: [],
     done: false,
@@ -525,6 +526,8 @@ export function startCraftInstall(pluginDir, onProgress, onDone) {
   }
 
   // 文件大小轮询：下载进度
+  let lastBytes = 0        // 上次轮询的文件字节，用于算实时速度
+  let lastTickAt = Date.now()
   const sizeTicker = setInterval(() => {
     try {
       const file = `${CRAFT_DEST}/craft-anything-${CRAFT_VER}-linux-aarch64.tar.gz`
@@ -534,6 +537,13 @@ export function startCraftInstall(pluginDir, onProgress, onDone) {
         prog.stageMB = Math.round(bytes / 1048576)
         prog.percent = Math.min(99, Math.round((bytes / 1048576 / prog.stageTotalMB) * 100))
       }
+      // v0.2.9：算实时速度（KB/s）——文件字节增量 / 时间间隔，EMA 平滑避免锯齿。
+      const now = Date.now()
+      const dt = Math.max(now - lastTickAt, 1)
+      const rawKbps = Math.round(Math.max(bytes - lastBytes, 0) / (dt / 1000) / 1024)
+      if (rawKbps > 0) prog.speedKBps = prog.speedKBps ? Math.round(prog.speedKBps + (rawKbps - prog.speedKBps) * 0.5) : rawKbps
+      lastBytes = bytes
+      lastTickAt = now
       if (onProgress) onProgress({ ...prog })
     } catch { /* 忽略 */ }
   }, 1500)
