@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.6</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.7</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.6/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.7/super-re-plugin.tgz`
+>
+> **v0.2.7**：修复「盯着安装弹窗像卡住」的观感与真残留——① 安装进程被异常杀死（SIGTERM/崩溃，退出码 null）后，磁盘 installing 已 false 但内存进度停在中断那一刻（如 rea-agents 56%）导致弹窗永久定格；现 `refreshFromDisk`/`snapshot` 每次都自愈清理内存进度残留。② 选路（镜像 TTFB 探测+带宽采样）与 npm 安装阶段没有字节进度，旧版静止百分比看着像卡死；现显示动态提示「正在连接并测速镜像，选择最快线路…」/「正在安装组件（npm）…」并配跑马灯。注：选路 ~5s 是网络物理延迟 + 必要的带宽采样（实测省掉反而因选到慢镜像总时长翻倍），无法再压，属真实耗时。
 >
 > **v0.2.6**：修复两个装环境卡点——① **arm64 反编译器下载失败**：旧版从 `Jack-kd/rea-quick-install` 仓库 raw 拉取该 2MB 包，匿名访问返回 404（带 token 才能下、仅 ~10KB/s/182 秒），导致升级版永远卡在反编译器。现把包作为本仓库 Release asset（`rea-tools-v0.2.11` 下，与 apktool 同处），匿名可达、镜像 **3 秒下完**，并加整包 SHA256 校验（实测 `a232eba2...`，包内 decompile/sleigh 校验全 OK，`rea doctor` 的 `ghidra-native_decompiler` 已 healthy）。② **Craft 勾选丢失**：把「本次是否带 Craft」持久化到状态文件，取消/重启后续传能恢复该意图（旧版只放内存 `pendingCraft`，取消即丢 → Craft 永不安装）。
 >

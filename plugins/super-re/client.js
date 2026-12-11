@@ -149,6 +149,8 @@
 .reaDlgPillPct{flex:none;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}
 .reaDlgPillBar{margin-top:9px;height:6px;border-radius:3px;background:var(--dsw-alias-bg-overlay);overflow:hidden}
 .reaDlgPillBarIn{height:100%;border-radius:3px;background:var(--dsw-alias-state-business-primary,#1668dc);transition:width .4s ease}
+/* 选路/npm 无字节进度时的跑马灯，避免静止百分比看起来像卡死 */
+.reaDlgPillBarIn.reaIndet{width:36%!important;animation:reaIndet 1.1s ease-in-out infinite}
 .reaDlgPillMeta{margin-top:7px;font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-tertiary)}
 /* 镜像提示徽标：仅当加速核心真实命中镜像时显示 */
 .reaViaBadge{display:inline-flex;align-items:center;gap:4px;margin-top:7px;padding:3px 9px;border-radius:999px;
@@ -443,18 +445,27 @@ h('div', { style: { fontSize: '13px', fontWeight: 600, margin: '4px 0 0' } }, '�
           const totalMB = (state && state.totalMB) || 0
           const viaMirror = !!(state && state.viaMirror)
           const viaHost = (state && state.viaHost) || null
+          // v0.2.7：选路/npm 阶段没有字节进度（speedKBps=0、百分比定格），旧版只显示
+          // 一个静止的百分比 → 用户以为卡死。真实情况是后台正在「连镜像选最快线路」
+          // 或「跑 npm 安装」，这里给出动态文字，明确告诉用户后台在做什么。
+          const stalled = !!(state && state.installing) && kbps <= 0
+          const stageHint = stalled
+            ? (/npm|rea-agents/i.test(stageName) ? '正在安装组件（npm，请稍候）…' : '正在连接并测速镜像，选择最快线路…')
+            : null
           return h('div', { className: S.dlgPill, role: 'status', 'aria-live': 'polite' },
             h('div', { className: S.dlgPillHead },
               h('span', { className: S.dot }),
-              h('span', { className: S.dlgPillTitle }, state && state.installing ? '正在下载' : '安装进度'),
+              h('span', { className: S.dlgPillTitle }, state && state.installing ? (stalled ? '正在准备' : '正在下载') : '安装进度'),
               h('span', { className: S.dlgPillStage }, stageName),
               h('span', { className: S.dlgPillPct }, pct + '%')),
             h('div', { className: S.dlgPillBar },
-              h('div', { className: S.dlgPillBarIn, style: { width: pct + '%' } })),
-            (doneMB > 0 || speedText)
-              ? h('div', { className: S.dlgPillMeta },
-                  '已下载 ' + fmt(doneMB) + ' / ' + fmt(totalMB) + ' MB' + (speedText ? ' · ' + speedText : ''))
-              : null,
+              h('div', { className: S.dlgPillBarIn + (stalled ? ' ' + S.indet : ''), style: stalled ? {} : { width: pct + '%' } })),
+            stageHint
+              ? h('div', { className: S.dlgPillMeta }, stageHint)
+              : (doneMB > 0 || speedText)
+                ? h('div', { className: S.dlgPillMeta },
+                    '已下载 ' + fmt(doneMB) + ' / ' + fmt(totalMB) + ' MB' + (speedText ? ' · ' + speedText : ''))
+                : null,
             // 真实镜像提示徽标：仅加速核心确认 via 是镜像时才出现
             viaMirror
               ? h('div', { className: S.viaBadge }, '⚡ 正在通过镜像' + (viaHost ? ' ' + viaHost : '') + ' 加速下载')

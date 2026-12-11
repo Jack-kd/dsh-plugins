@@ -440,6 +440,26 @@ export function apply(ctx) {
     showDialog: false,   // 客户端据此决定是否弹窗
   }
 
+  // v0.2.7 修复：安装进程被异常杀死（SIGTERM/崩溃，退出码 null）后，磁盘
+  // installing 已变 false、也没有活跃进程，但内存 ui 的 installing/percent/
+  // stageLabel 还停在中断那一刻 → 进度弹窗永远定格（如卡在 rea-agents 56%）。
+  // 在「磁盘未在装 + 无活跃进程」时主动清空内存进度残留，让 UI 自愈。
+  // 由 refreshFromDisk 与 snapshot 共同调用（snapshot 每次 HTTP GET 都走，保证定期自愈）。
+  const healStaleProgress = () => {
+    if (!isInstalling() && detectState(__dirname).installing !== true && ui.installing) {
+      ui.installing = false
+      ui.percent = 0
+      ui.stageLabel = null
+      ui.source = null
+      ui.stageMB = 0
+      ui.stageTotalMB = 0
+      ui.stageProgressible = false
+      ui.speedKBps = 0
+      ui.doneMB = 0
+      // doneStages/logTail 保留（能让用户看到上次到哪，且不会造成「卡住」观感）
+    }
+  }
+
   const refreshFromDisk = () => {
     const st = detectState(__dirname)
     ui.tier = st.tier
@@ -447,6 +467,7 @@ export function apply(ctx) {
     ui.resumable = st.resumable
     ui.cacheMB = st.cacheMB
     ui.lastError = ui.lastError || st.lastError
+    healStaleProgress()
     // 仅首次（未装、未忽略、未在装）才弹窗
     ui.showDialog = st.tier === 'none' && !st.dismissed && !st.installing && !isInstalling()
   }
@@ -820,6 +841,7 @@ export function apply(ctx) {
 
   /** 组装给客户端的完整状态（单一来源，客户端不再自算 tier/体积/版本）。 */
   const snapshot = () => {
+    healStaleProgress()   // 每次读状态都自愈一次异常中断残留的进度，避免弹窗定格
     const st = detectState(__dirname)
     const p = currentProgress()
     return {
