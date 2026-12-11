@@ -61,6 +61,14 @@ APKTOOL_JAR_NAME="apktool_${APKTOOL_VERSION}.jar"
 APKTOOL_SHA256="7956eb04194300ce0d0a84ad18771eebc94b89fb8d1ddcce8ea4c056818646f4"
 APKTOOL_URL="https://github.com/Jack-kd/dsh-plugins/releases/download/rea-tools-v0.2.11/${APKTOOL_JAR_NAME}"
 
+# arm64 反编译器预编译包（v0.2.6 修复）：
+# 旧版从 Jack-kd/rea-quick-install 仓库 raw 拉取，但该仓库的这个文件匿名 raw 访问返回 404
+# （带 token 才能下、且仅 ~10KB/s、182 秒），导致装环境时反编译器永远下不下来。
+# 现改放本仓库 Release asset（与 apktool 同处 rea-tools-v0.2.11）——匿名可达、走镜像 3 秒下完。
+# TGZ_SHA256 用于下载后校验（实测 a232eba2...，与包内 checksums.txt 的 decompile/sleigh 一致）。
+TGZ_URL="https://github.com/Jack-kd/dsh-plugins/releases/download/rea-tools-v0.2.11/${TGZ_NAME}"
+TGZ_SHA256="a232eba2ee437d230b4d0704bcd06776d4534aee3041bae0c9843dcb2b6ed073"
+
 OFFICIAL_URL="https://github.com/NationalSecurityAgency/ghidra/releases/download/${GHIDRA_RELEASE_TAG}/${GHIDRA_ZIP_NAME}"
 REPO_RELEASE_URL="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${GHIDRA_ZIP_NAME}"
 REPO_RAW_BASE="https://raw.githubusercontent.com/${GITHUB_REPO}/${REPO_BRANCH}"
@@ -465,23 +473,23 @@ elif [[ "${GHIDRA_OSDIR}" == "linux_x86_64" ]]; then
 elif [[ -x "${DECOMPILER_DIR}/decompile" && -x "${DECOMPILER_DIR}/sleigh" ]]; then
   log "反编译器已存在且可执行，跳过"
 else
-  # 预编译包：本地目录 → 仓库 raw（curl|bash 场景）
+  # 预编译包：本地目录 → 本仓库 Release asset（v0.2.6 修复，见顶部 TGZ_URL 注释）
   if [[ ! -f "${DECOMPILER_TGZ}" ]]; then
-    log "未在本目录找到 ${TGZ_NAME}，尝试从仓库拉取..."
+    log "未在本目录找到 ${TGZ_NAME}，尝试从仓库 Release 拉取..."
     TGZ_TMP="$(mktemp -d)"
+    # 直接传原始 GitHub release URL：download_resume → accel_download 会自动套镜像竞速选路
+    # （不要再手动拼镜像前缀，否则会被加速核心二次拼接成双重前缀——见 v0.2.4 修复）。
     ok=0
-    # 镜像排前、raw 官方源兜底。镜像列表与 GHIDRA_MIRRORS 保持一致（2026-11 实测）：
-    # 已剔除 ghfast.top（对 Ghidra 403）与 ghproxy.net（死链）。
-    for base in \
-      "https://gh.acmsz.top/${REPO_RAW_BASE}" \
-      "https://gh-proxy.com/${REPO_RAW_BASE}" \
-      "https://ghgo.de5.net/${REPO_RAW_BASE}" \
-      "https://gh.jjj.gv.uy/${REPO_RAW_BASE}" \
-      "https://github.chenc.dev/${REPO_RAW_BASE}" \
-      "${REPO_RAW_BASE}"; do
-      log "  尝试: ${base}/${TGZ_NAME}"
-      if download_resume "${base}/${TGZ_NAME}" "${TGZ_TMP}/${TGZ_NAME}"; then ok=1; break; fi
-    done
+    if download_resume "${TGZ_URL}" "${TGZ_TMP}/${TGZ_NAME}"; then
+      # 校验整包 sha256，防止镜像返回错误内容
+      if [[ -z "${TGZ_SHA256}" ]] || ! has_cmd sha256sum \
+         || [[ "$(sha256sum "${TGZ_TMP}/${TGZ_NAME}" | awk '{print $1}')" == "${TGZ_SHA256}" ]]; then
+        ok=1
+      else
+        warn "反编译器包 sha256 校验失败，清理后重试"
+        rm -f "${TGZ_TMP}/${TGZ_NAME}"
+      fi
+    fi
     [[ "${ok}" -eq 1 ]] || die "预编译反编译器下载失败，可改用 --compile 从源码编译"
     DECOMPILER_TGZ="${TGZ_TMP}/${TGZ_NAME}"
   fi

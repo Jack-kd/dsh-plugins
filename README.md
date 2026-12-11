@@ -83,11 +83,13 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/gh-accel-v2.12.0/gh-acc
 </details>
 
 <details>
-<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.5</code></summary>
+<summary><b>▶ super-re · 超级逆向（REA 环境 + Craft Anything 统一安装入口）</b>　<code>v0.2.6</code></summary>
 
 > **统一环境安装入口**——一个弹窗装齐 REA 逆向环境（JADX + Ghidra + apktool），**可选**勾选 Craft Anything（321 个跨格式工具）。针对「新用户装环境太麻烦」重做：本身自带**环境配置弹窗**（REA 板块 + Craft 板块），REA 板块与 rea-tools 一致（初级/升级 radio + 子组件勾选 + 断点续传 + 幂等）；Craft 板块独立 checkbox，勾选后 REA 装完**串行**自动接 craft 安装。后台下载不阻塞对话，进度胶囊实时显示。安装地址：
 >
-> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.5/super-re-plugin.tgz`
+> `dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/super-re-v0.2.6/super-re-plugin.tgz`
+>
+> **v0.2.6**：修复两个装环境卡点——① **arm64 反编译器下载失败**：旧版从 `Jack-kd/rea-quick-install` 仓库 raw 拉取该 2MB 包，匿名访问返回 404（带 token 才能下、仅 ~10KB/s/182 秒），导致升级版永远卡在反编译器。现把包作为本仓库 Release asset（`rea-tools-v0.2.11` 下，与 apktool 同处），匿名可达、镜像 **3 秒下完**，并加整包 SHA256 校验（实测 `a232eba2...`，包内 decompile/sleigh 校验全 OK，`rea doctor` 的 `ghidra-native_decompiler` 已 healthy）。② **Craft 勾选丢失**：把「本次是否带 Craft」持久化到状态文件，取消/重启后续传能恢复该意图（旧版只放内存 `pendingCraft`，取消即丢 → Craft 永不安装）。
 >
 > **v0.2.5**：安装弹窗三处体验优化——① 安装中时设置页只保留一个「查看进度」按钮（原来「查看进度」重复出现两个）；② 取消安装并选「保留续传 / 删除已下载」后弹窗立即关闭，不再停在「已取消」面板等手动关闭；③ 安装进度弹窗内新增内嵌胶囊（阶段 / 百分比 / 进度条 / 速度），并在输入框胶囊同步加入「镜像加速」提示——**仅当内置加速核心真实命中镜像时显示**（通过选路状态文件传真实 `via` host，直连/回落 curl/未确认一律不提示，绝不猜测）。
 >

@@ -702,6 +702,9 @@ export function apply(ctx) {
     // 未勾选则保持 dismissed 原值，下次启动仍会询问。
     const patch = { installing: true, targetTier: t, lastError: null }
     if (remember) patch.dismissed = true
+    // 把「本次安装是否带 Craft」持久化到状态文件：取消后续传、或重启后静默续传时，
+    // 能据此恢复 Craft 意图（旧版只放内存 pendingCraft，取消/重启即丢 → Craft 永不安装）。
+    patch.withCraft = !!withCraft
     pendingCraft = !!withCraft
     await writeState(__dirname, patch)
     if (remember) ui.dismissed = true
@@ -1055,7 +1058,8 @@ export function apply(ctx) {
         if (st.resumable && st.tier !== 'full' && !isInstalling()) {
           console.log('[rea-tools] 检测到未完成的安装，静默续传…')
           const saved = await readState(__dirname)
-          await doInstall(saved.targetTier || 'basic')
+          // 恢复用户最初的选择：tier 与 withCraft 都从状态文件读（含取消后续传场景）
+          await doInstall(saved.targetTier || 'basic', saved.remember !== false, saved.withCraft === true)
         }
       } catch (e) {
         console.warn('[rea-tools] 续传检查失败:', e && e.message ? e.message : e)
