@@ -242,6 +242,8 @@ async function fetchQoderNickname(openApiBase, token) {
 async function fetchTraeUserInfo(token) {
   if (typeof token !== 'string' || token === '') return null
   try {
+    // APK 的 GetUserInfo 带 ReqSource/IDEVersion 两个字段（LC1/b.u()）；
+    // 只发 {} 也能拿到名字，但版本号是上游做兼容分支的依据，照发更稳。
     const response = await fastFetch('https://api.trae.com.cn/cloudide/api/v3/trae/GetUserInfo', {
       method: 'POST',
       headers: {
@@ -250,7 +252,7 @@ async function fetchTraeUserInfo(token) {
         'user-agent': TRAE_USER_AGENT,
         'x-cloudide-token': token,
       },
-      body: '{}',
+      body: JSON.stringify({ ReqSource: 'IDE', IDEVersion: TRAE_IDE_VERSION }),
       timeoutMs: 20000,
     })
     if (response.ok !== true) return null
@@ -1879,7 +1881,7 @@ const PRESETS = [
   },
   {
     id: 'trae', name: 'TRAE', org: '字节', accent: '#00BFA6',
-    // 清单只保留 solo_work_lite 端点实测可用的（15 个全部验证过能回话）。
+    // 清单只保留 solo_work_remote 端点实测可用的（15 个全部验证过能回话）。
     // 被去掉的：kimi-k3.1-pro 要更高套餐（code 1005 plan:5）；
     // deepseek-v4-pro / deepseek-v4-flash 的参数已被上游废弃（4001），
     // 对应的大写版本 DeepSeek-V4-Pro-Official / -Flash-Official 才是对的。
@@ -1901,8 +1903,9 @@ const PRESETS = [
       exchangePath: '/cloudide/api/v3/trae/oauth/ExchangeToken',
       callbackPath: '/authorize',
       pluginVersion: '2.3.62834',
-      ideVersion: '0.1.52',
-      userAgent: 'Trae/0.1.52',
+      // x_app_version 必须是 IDE 版本（TraeAuthApi.IDE_VERSION），不是插件版本
+      ideVersion: '0.1.43',
+      userAgent: 'Trae/0.1.43',
     },
   },
   /**
@@ -3152,7 +3155,7 @@ function startTraeFlow(config) {
       x_device_brand: 'PC',
       x_device_type: 'PC',
       x_os_version: '1.0',
-      x_app_version: config.ideVersion || '0.1.52',
+      x_app_version: config.ideVersion || '0.1.43',
       x_app_type: 'stable',
     })
     const loginUrl = `${config.consoleHost}/authorization?${params.toString()}`
@@ -4973,8 +4976,8 @@ function normalizeOAuth(raw) {
       exchangePath: str(raw.exchangePath) || '/cloudide/api/v3/trae/oauth/ExchangeToken',
       callbackPath: str(raw.callbackPath) || '/authorize',
       pluginVersion: str(raw.pluginVersion) || '2.3.62834',
-      ideVersion: str(raw.ideVersion) || '0.1.52',
-      userAgent: str(raw.userAgent) || 'Trae/0.1.52',
+      ideVersion: str(raw.ideVersion) || '0.1.43',
+      userAgent: str(raw.userAgent) || 'Trae/0.1.43',
     }
   }
 
@@ -6681,7 +6684,7 @@ function writeProbe(snapshot) {
 /* ── 模型清单：真实拉取 ─────────────────────────────────────────────────
  *
  * 每个渠道的模型接口都不一样，不能统一发 GET /models：
- *   TRAE      POST /api/ide/v1/batch_get_detail_param（一堆 functions 的批量查询）
+ *   TRAE      POST /api/ide/v1/get_detail_param（不是 batch_get_detail_param）
  *   LobsterAI GET  /api/models/available（要 Client-Capabilities 头 + keyfrom query）
  *   其余      GET  <modelsPath>，OpenAI / Anthropic 风格
  *
@@ -7633,91 +7636,96 @@ async function discoverQoderCnModels(channel, cred) {
   return { models: ids, caps }
 }
 
-/** TRAE：批量查询，body 与请求头都是平台私有的。 */
+/**
+ * TRAE：拉取可用模型清单。
+ *
+ * 端点用 **get_detail_param**（不是 batch_get_detail_param）：APK 的
+ * TraeUpstream.fetchModels 走的是前者，body 里带 config_names + function；
+ * 后者是另一条老路，新模型不一定挂上去。
+ *
+ * 请求头复用 traeHeaders —— 之前这里手抄了一份 macos 的旧身份，
+ * 和聊天通道对不上，等于用两台不同的设备打同一个账号。
+ */
 async function discoverTraeModels(channel, cred) {
-  const token = cred.access_token
-  const headers = {
-    'content-type': 'application/json',
-    accept: 'application/json',
-    'user-agent': 'Trae/0.1.52',
-    authorization: `Cloud-IDE-JWT ${token}`,
-    'x-cloudide-token': token,
-    'x-ide-token': token,
-    'x-uid': String(cred.uid ?? ''),
-    'x-app-id': '6eefa01c-1036-4c7e-9ca5-d891f63bfcd8',
-    'x-app-version': 'default',
-    'x-ide-version': '0.1.52',
-    'x-ide-version-code': '20260811',
-    'x-app-version-code': '20260811',
-    'x-ide-version-type': 'stable',
-    'x-device-type': 'macos',
-    'x-os-version': 'macOS 15.7.4',
-    'x-device-brand': 'Apple',
-    'request-traffic-type': 'prod',
-    ...(cred.machine_id ? { 'x-machine-id': String(cred.machine_id) } : {}),
-    ...(cred.device_id ? { 'x-device-id': String(cred.device_id) } : {}),
-  }
   const body = {
-    functions: [
-      'ui_builder_v2','solo_coder','chat_v3','solo_builder','builder_v3','builder','chat','inline_chat',
-      'git_ai','custom_agent_generation','utils','code_reviewer','code_review_summary','solo_agent',
-      'solo_agent_remote','solo_work_remote','solo_agent_lite','solo_work_lite','solo_design_lite',
-      'solo_design_remote','multimodal','system_diagnosis',
-    ],
-    agent_type: '',
-    current_config_info: { config_name: '', is_custom_model: false },
-    mode_type: 0,
-    access_type: 0,
-    ab_force_vids: '',
-    ab_autotest_advanced_mode: 0,
-    show_custom_model: true,
+    function: TRAE_FUNCTION,
+    config_names: null,
+    need_prompt: false,
+    current_config_info: null,
+    poly_prompt: true,
+    mode_type: null,
+    agent_type: null,
   }
-  const response = await fastFetch(`${channel.baseUrl}/api/ide/v1/batch_get_detail_param`, {
+  const response = await fastFetch(`${channel.baseUrl}/api/ide/v1/get_detail_param`, {
     method: 'POST',
-    headers,
+    headers: { ...traeHeaders(cred, false), accept: 'application/json' },
     body: JSON.stringify(body),
   })
   if (!response.ok) throw new Error(`上游 ${response.status}`)
   const json = await response.json()
-  const groups = json?.function_configs ?? json?.FunctionConfigs
-  if (!Array.isArray(groups)) return { models: [], caps: {} }
+  const list = json?.config_info_list ?? json?.ConfigInfoList
+  if (!Array.isArray(list)) return { models: [], caps: {} }
   const seen = new Set()
   const ids = []
-  // 视觉能力藏在 display_config.multimodal 里，和 config_name 不是同一个对象，
-  // 得从 config_info_list 这一层把两者对上。
-  const visionOf = new Map()
-  for (const group of groups) {
-    const list = group?.config_info_list ?? group?.ConfigInfoList
-    if (!Array.isArray(list)) continue
-    for (const item of list) {
-      const id = String(item?.config_name ?? item?.ConfigName ?? '')
-      if (id === '') continue
-      const display = item?.display_config ?? item?.DisplayConfig
-      if (display === null || typeof display !== 'object') continue
-      const multi = display.multimodal ?? display.Multimodal
-      if (typeof multi === 'boolean') {
-        // 同名模型在多组里出现，只要有一处 multmodal=true 就算能看图。
-        visionOf.set(id, visionOf.get(id) === true || multi)
-      }
-    }
-    for (const item of list) {
-      const id = String(item?.config_name ?? item?.ConfigName ?? '')
-      if (id === '' || seen.has(id)) continue
-      const usage = item?.usage ?? item?.Usage
-      if (usage !== undefined && usage !== 'chat_completion') continue
-      if ((item?.config_switch ?? item?.ConfigSwitch) === false) continue
-      if ((item?.is_invisible_to_user ?? item?.IsInvisibleToUser) === true) continue
-      seen.add(id)
-      ids.push(id)
-    }
-  }
-  // 只写视觉，不写 cost：TRAE 的 model_entitlement_usage_cost 恒为 1，
-  // 那是平台内部的计费单位，不是对外倍率 —— 当成 ×1 展示会误导人。
   const caps = {}
-  for (const id of ids) {
-    if (visionOf.get(id) === true) caps[id] = { vision: true }
+  for (const item of list) {
+    if (item === null || typeof item !== 'object') continue
+    const id = String(item.config_name ?? item.ConfigName ?? '').trim()
+    if (id === '') continue
+    // 只留可直呼的 chat 模型：config_source==1、非自定义、非隐藏、名字合法。
+    // 判据与 APK 的 isChatModel() 一致 —— 少一条就会把 agent/占位项放进列表，
+    // 客户端一选就 4001 param is invalid。
+    const source = item.config_source ?? item.ConfigSource
+    if (source !== undefined && Number(source) !== 1) continue
+    const display = item.display_config ?? item.DisplayConfig
+    if (display !== null && typeof display === 'object') {
+      if (display.is_custom_model === true || display.IsCustomModel === true) continue
+    }
+    if (item.is_invisible_to_user === true || item.IsInvisibleToUser === true) continue
+    if (!TRAE_MODEL_ID_RE.test(id)) continue
+    if (isTraeBuiltinChatName(id) === false) continue
+    if (seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+    const cap = {}
+    if (display !== null && typeof display === 'object') {
+      if (display.multimodal === true || display.Multimodal === true) cap.vision = true
+    }
+    // 上下文：context_window_tokens.dev 优先，回落 max
+    const cwt = item.context_window_tokens ?? item.ContextWindowTokens
+    if (cwt !== null && typeof cwt === 'object') {
+      const cw = Number(cwt.dev ?? cwt.max ?? 0)
+      if (Number.isFinite(cw) && cw > 0) cap.contextWindow = cw
+    }
+    if (Object.keys(cap).length > 0) caps[id] = cap
   }
   return { models: ids, caps }
+}
+
+/**
+ * 判断一个 config_name 是否是「能直接对话」的内置模型。
+ *
+ * 对齐 APK TraeUpstream.isBuiltinChatName()：名字里带 agent / subagent /
+ * summary / sagitta / aquila / file_search / explore_ / computer_use /
+ * browser_use 的都是平台内部的子智能体，不在模型下拉里。
+ */
+function isTraeBuiltinChatName(id) {
+  const name = String(id).toLowerCase()
+  if (name.startsWith('custom_model')) return false
+  for (const bad of [
+    'agent',
+    'subagent',
+    'summary',
+    'sagitta',
+    'aquila',
+    'file_search',
+    'explore_',
+    'computer_use',
+    'browser_use',
+  ]) {
+    if (name.includes(bad)) return false
+  }
+  return true
 }
 
 /** LobsterAI：GET /api/models/available，头与 keyfrom query 都要齐。 */
@@ -8088,9 +8096,14 @@ function traeCreditsHeaders(cred) {
   const uid = String(cred.uid ?? '')
   if (uid === '') throw new Error('凭证缺少 uid，无法查询额度')
   if (String(cred.access_token ?? '') === '') throw new Error('凭证缺少 access_token')
-  const deviceId = traeSeededStream(uid, 'devid', 15)
-    .map(byte => String(byte % 10))
-    .join('')
+  // 凭证自带 device_id 就用它（聊天通道发的也是同一个值，两处必须一致，
+  // 否则上游会看到同一账号在两台设备之间跳）；没有才按 uid 派生。
+  const deviceId =
+    String(cred.device_id ?? '').trim() !== ''
+      ? String(cred.device_id)
+      : traeSeededStream(uid, 'devid', 15)
+          .map(byte => String(byte % 10))
+          .join('')
   const marketBytes = traeSeededStream(uid, 'market', 16)
   marketBytes[6] = (marketBytes[6] & 15) | 64
   marketBytes[8] = (marketBytes[8] & 63) | 128
@@ -8102,27 +8115,28 @@ function traeCreditsHeaders(cred) {
   const sessionId = traeSeededStream(uid, 'sess', 32)
     .map(byte => byte.toString(16).padStart(2, '0'))
     .join('')
+  // 头序与取值照抄 TraeUpstream.ug()（额度 / 签到 / 领取都走这套 VSCode 伪装）。
+  // 注意 app-version 是 '0.1.45'，不是聊天通道的 IDE 版本 —— 两套别混。
   return {
-    'content-type': 'application/json',
-    accept: '*/*',
-    'accept-language': 'zh-CN',
-    'user-agent': 'VSCode 1.107.1 (TRAE SOLO CN)',
     authorization: `Cloud-IDE-JWT ${cred.access_token}`,
+    accept: '*/*',
+    'content-type': 'application/json',
+    'user-agent': 'VSCode 1.107.1 (TRAE SOLO CN)',
     'x-market-client-id': 'VSCode 1.107.1',
     'x-market-user-id': marketUserId,
-    'x-user-region': 'CN',
     'x-device-id': deviceId,
+    'vscode-sessionid': sessionId,
     'x-lgw-req-sdk-type': '3',
     'package-type': 'stable_cn',
     'x-lscbd-aid': '787976',
     'x-lscbd-platform': 'windows',
-    'app-version': '1.107.1',
+    'app-version': '0.1.45',
     'x-tt-trace-id': `00-${randomBytes(8).toString('hex')}-01`,
-    'vscode-sessionid': sessionId,
     'x-request-id': uuidLike(),
     'sec-fetch-dest': 'empty',
     'sec-fetch-mode': 'no-cors',
     'sec-fetch-site': 'none',
+    'x-user-region': 'CN',
   }
 }
 
@@ -8230,7 +8244,9 @@ async function fetchTraeCredits(cred) {
   const response = await fetchWithRetry(`${TRAE_CREDITS_ORIGIN}${TRAE_ENT_USAGE_PATH}`, {
     method: 'POST',
     headers: traeCreditsHeaders(cred),
-    body: JSON.stringify({ require_usage: true, req_source: 2 }),
+    // APK 的 ug() 对三个端点一律发字面量 "{}"（TraeUpstream.ug 里 body 是常量）。
+    // 之前多塞的 require_usage/req_source 上游并不认，反而可能被当成非法参数。
+    body: '{}',
     signal: AbortSignal.timeout(CREDITS_TIMEOUT_MS),
     // 余额链路对并发敏感，网络层瞬断重试一次通常就过了。
   })
@@ -9922,36 +9938,74 @@ function recordTraeRequest(detail) {
  */
 
 const TRAE_APP_ID = '6eefa01c-1036-4c7e-9ca5-d891f63bfcd8'
-const TRAE_IDE_VERSION = '0.1.52'
-const TRAE_IDE_VERSION_CODE = '20260811'
-const TRAE_USER_AGENT = 'Trae/0.1.52'
-const TRAE_FUNCTION = 'solo_work_lite'
+/* 以下常量逐条取自 TraeWork2API 0.4.53 的 TraeUpstream.smali，别凭印象改：
+ *   IDE_VERSION/UA      —— TraeAuthApi.IDE_VERSION = "0.1.43"
+ *   IDE_VERSION_CODE    —— solo() 里 X-Ide-Version-Code 硬编码 "20260716"
+ *   FUNCTION            —— prepareBody() 无条件写 function="solo_work_remote"
+ *                          （solo_work_lite 对新模型会 4001 param is invalid）
+ *   DEVICE_BRAND / OS   —— solo() 里 X-Device-Brand="83DG" / X-OS-Version="Windows 11 Pro"
+ *                          / X-Device-Type="windows"
+ */
+const TRAE_IDE_VERSION = '0.1.43'
+const TRAE_IDE_VERSION_CODE = '20260716'
+const TRAE_USER_AGENT = 'Trae/0.1.43'
+const TRAE_FUNCTION = 'solo_work_remote'
+const TRAE_DEVICE_BRAND = '83DG'
+const TRAE_DEVICE_TYPE = 'windows'
+const TRAE_OS_VERSION = 'Windows 11 Pro'
+/** 上游没给 model 时的默认值（TraeUpstream.DEFAULT_MODE）。 */
+const TRAE_DEFAULT_MODEL = 'DeepSeek-V4-Flash'
+/** 合法 config_name 形状（TraeUpstream.MODEL_ID_RE），不合法的回落默认。 */
+const TRAE_MODEL_ID_RE = /^[A-Za-z0-9._-]{1,64}$/
 /** 上游静默这么久就当它挂了。没有这个，卡住的请求会一直挂着，看着像「莫名中断」。 */
 const TRAE_IDLE_TIMEOUT_MS = 180000
 
+/**
+ * SOLO 请求头 —— 顺序与取值照抄 TraeUpstream.solo()（smali 里 put 的插入序）。
+ *
+ * 两个不能省的：`x-uid` 缺失时上游接受连接但不回任何数据（表现为请求挂死），
+ * `x-device-id` 必须是**从 uid 派生**的值（见 traeSeededStream('devid')），
+ * 随手编一个会被风控挡回来。
+ */
 function traeHeaders(cred, stream) {
   const token = cred.access_token
   return {
-    'content-type': 'application/json',
     accept: stream ? 'text/event-stream' : 'application/json',
+    'content-type': 'application/json',
     'user-agent': TRAE_USER_AGENT,
     authorization: `Cloud-IDE-JWT ${token}`,
     'x-cloudide-token': token,
     'x-ide-token': token,
     'x-uid': String(cred.uid ?? ''),
+    'x-device-id': traeDeviceIdOf(cred),
     'x-app-id': TRAE_APP_ID,
     'x-app-version': 'default',
     'x-ide-version': TRAE_IDE_VERSION,
     'x-ide-version-code': TRAE_IDE_VERSION_CODE,
     'x-app-version-code': TRAE_IDE_VERSION_CODE,
     'x-ide-version-type': 'stable',
-    'x-device-type': 'macos',
-    'x-os-version': 'macOS 15.7.4',
-    'x-device-brand': 'Apple',
+    'x-device-type': TRAE_DEVICE_TYPE,
+    'x-os-version': TRAE_OS_VERSION,
+    'x-device-brand': TRAE_DEVICE_BRAND,
     'request-traffic-type': 'prod',
     ...(cred.machine_id ? { 'x-machine-id': String(cred.machine_id) } : {}),
-    ...(cred.device_id ? { 'x-device-id': String(cred.device_id) } : {}),
   }
+}
+
+/**
+ * 取该凭证该用的 device id：凭证自带（32 位 hex 或 15 位数字都收）就原样用，
+ * 否则按上游规则从 uid 派生。
+ *
+ * 上游设备指纹是 deterministic 的（TraeUpstream.deviceIdFor：SHA256("devid:"+uid)
+ * 取前 15 字节、每字节 %10 → 15 位数字）。凭证里没有 device_id 时，
+ * 编一个随机数等于每次都是一台「新设备」，容易触发风控。
+ */
+function traeDeviceIdOf(cred) {
+  const own = String(cred?.device_id ?? '').trim()
+  if (own !== '') return own
+  const uid = String(cred?.uid ?? '')
+  if (uid === '') return ''
+  return traeSeededStream(uid, 'devid', 15).map(byte => String(byte % 10)).join('')
 }
 
 /** OpenAI 风格消息 → SOLO 消息。 */
@@ -10299,6 +10353,396 @@ async function* runDoubaoChat({ options, channel, model, cred, signal, store }) 
   yield { type: 'finish', reason: { kind: 'stop', ...(finishReason ? { upstreamFinish: finishReason } : {}) } }
 }
 
+/* ── TRAE remote/v1 回退通道 ─────────────────────────────────────────────
+ *
+ * APK 的 soloChat 直连失败（HTTP 错 / 零输出 / 流中断）后会回落到
+ * TraeIntlUpstream.chatStream(body, token, uid, out, onResult, Cfg.CN)：
+ * 走「web 版」三步会话协议，用的还是同一个 agentHost，但完全是另一套接口。
+ *
+ *   1) POST {host}/api/remote/v1/chat_sessions        建会话 → chat_session_id
+ *   2) POST {host}/api/remote/v1/chat_sessions/{id}/commit   提交首条消息
+ *   3) GET  {host}/api/remote/v1/chat_sessions/{id}/events?reply_to_message_id={mid}
+ *           → text/event-stream，事件体是 OpenAI chunk 形状（index/delta/finish_reason）
+ *
+ * Cfg.CN 的取值（TraeIntlUpstream 里 CN 那个构造）：
+ *   host       https://trae-api-cn.mchost.guru
+ *   userRegion CN
+ *   origin     null → 不发 Origin/Referer
+ *   agentType  solo_agent
+ *   scope      marscode-cn
+ *   appVersion 20261124
+ *   appLanguage zh-cn
+ *   autoCreate true
+ *
+ * 这条路径的存在意义：solo 直连偶发 4001/空流时，web 版往往还能通，
+ * 而且它对「首条消息」的要求更宽松（不需要 config_name 那套）。
+ */
+
+/** remote/v1 通道的 CN 配置，照抄 TraeIntlUpstream.CN。 */
+const TRAE_REMOTE_CN = {
+  host: 'https://trae-api-cn.mchost.guru',
+  userRegion: 'CN',
+  origin: '',
+  agentType: 'solo_agent',
+  scope: 'marscode-cn',
+  appVersion: '20261124',
+  appLanguage: 'zh-cn',
+}
+
+/**
+ * remote/v1 的请求头 —— 和 solo 那套完全不同：伪装成浏览器里的 web 版，
+ * 只认 Cloud-IDE-JWT，不带 x-ide-token / x-app-id 这些桌面端标识。
+ */
+function traeRemoteHeaders(cred, cfg) {
+  const headers = {
+    authorization: `Cloud-IDE-JWT ${cred.access_token}`,
+    'x-trae-client-type': 'web',
+    'x-user-region': cfg.userRegion,
+    'user-agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+    'content-type': 'application/json',
+  }
+  if (cfg.origin !== '') {
+    headers.origin = cfg.origin
+    headers.referer = `${cfg.origin}/`
+  }
+  return headers
+}
+
+/**
+ * 从 OpenAI 风格 messages 里取出最后一条 user 文本。
+ *
+ * remote/v1 只接受「单条 query」，不是消息数组 —— 多轮上下文由上游按
+ * chat_session_id 自己维护，这里只把当前这一句发上去。
+ */
+function lastUserText(messages) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i]
+    if (m?.role !== 'user') continue
+    if (typeof m.content === 'string') return m.content
+    if (Array.isArray(m.content)) {
+      return m.content
+        .filter(part => part?.type === 'text' && typeof part.text === 'string')
+        .map(part => part.text)
+        .join('')
+    }
+  }
+  return ''
+}
+
+/**
+ * 构造 createBody（TraeIntlUpstream.createBody 的等价实现）。
+ *
+ * 几个字段是「原样照抄」而不是可选项：
+ *   query              必须是 [{"type":"text","data":{"content":...}}] 的 JSON **字符串**
+ *   common_params      也是 JSON 字符串（上游二次解析）
+ *   agent_id/agent_type  CN 用 solo_agent
+ *   model_selection_strategy 固定 auto
+ */
+function traeRemoteCreateBody({ userText, model, uid, sessionId, cfg }) {
+  const query = JSON.stringify([{ type: 'text', data: { content: userText } }])
+  const common = JSON.stringify({
+    language: 'zh-cn',
+    app_language: cfg.appLanguage,
+    quality: 'stable',
+    app_version: cfg.appVersion,
+    biz_user_id: uid,
+    user_unique_id: uid,
+    scope: cfg.scope,
+    tenant: 'marscode',
+    solo_chat_mode: 'work',
+    user_identity: 'Free',
+    is_freshman: '0',
+    is_privacy_mode: 0,
+    privacy_mode: 'off',
+  })
+  const initialMessage = {
+    chat_session_id: sessionId,
+    content: [],
+    query,
+    model_name: model,
+    agent_id: cfg.agentType,
+    agent_type: cfg.agentType,
+    model_selection_strategy: 'auto',
+    common_params: common,
+  }
+  return JSON.stringify({
+    mode: 'work',
+    environment_id: 'default',
+    initial_message: initialMessage,
+    env: 'remote',
+    auto_create_project: true,
+    origin: 'web',
+  })
+}
+
+/**
+ * 走 remote/v1 三步会话把一轮对话跑完，产出与 runTraeChat 相同的 chunk。
+ *
+ * @returns {AsyncGenerator} block-start / text-delta / reasoning-delta /
+ *          tool-call-delta / block-end / finish 系列 chunk
+ */
+async function* runTraeRemoteChat({ channel, model, cred, userText, signal, trace }) {
+  const cfg = TRAE_REMOTE_CN
+  const host = channel.baseUrl || cfg.host
+  const token = cred.access_token
+  const uid = String(cred.uid ?? '')
+  const headers = traeRemoteHeaders(cred, cfg)
+
+  // ---- 1) 建会话 ----
+  const createBody = traeRemoteCreateBody({
+    userText,
+    model,
+    uid,
+    sessionId: '',
+    cfg,
+  })
+  let sessionId = ''
+  try {
+    const response = await fastFetch(`${host}/api/remote/v1/chat_sessions`, {
+      method: 'POST',
+      headers,
+      body: createBody,
+      signal,
+    })
+    const text = await response.text()
+    trace?.raw(`remote/create ${response.status} ${text.slice(0, 400)}`)
+    if (!response.ok) {
+      yield finishError(`remote/v1 建会话失败 ${response.status}：${text.slice(0, 200)}`, `REMOTE_${response.status}`)
+      return
+    }
+    let json
+    try {
+      json = JSON.parse(text)
+    } catch {
+      yield finishError('remote/v1 建会话返回的不是 JSON', 'REMOTE_PARSE')
+      return
+    }
+    // 上游把 id 放在 data.chat_session_id / chat_session_id 两处都可能
+    sessionId = String(
+      json?.data?.chat_session_id ?? json?.chat_session_id ?? json?.data?.id ?? json?.id ?? '',
+    )
+    if (sessionId === '') {
+      yield finishError('remote/v1 建会话未返回 chat_session_id', 'REMOTE_NO_SESSION')
+      return
+    }
+  } catch (error) {
+    if (signal?.aborted === true) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted', code: 'ABORTED' } } }
+      return
+    }
+    yield finishError(`remote/v1 建会话失败：${describeError(error)}`, 'REMOTE_TRANSPORT')
+    return
+  }
+
+  // ---- 2) commit 首条消息 ----
+  let replyTo = ''
+  try {
+    const commitBody = JSON.stringify({ title: userText.slice(0, 80) })
+    const response = await fastFetch(`${host}/api/remote/v1/chat_sessions/${sessionId}/commit`, {
+      method: 'POST',
+      headers,
+      body: commitBody,
+      signal,
+    })
+    const text = await response.text()
+    trace?.raw(`remote/commit ${response.status} ${text.slice(0, 400)}`)
+    if (!response.ok) {
+      yield finishError(`remote/v1 commit 失败 ${response.status}：${text.slice(0, 200)}`, `REMOTE_${response.status}`)
+      return
+    }
+    try {
+      const json = JSON.parse(text)
+      replyTo = String(
+        json?.data?.message_id ?? json?.message_id ?? json?.data?.id ?? json?.id ?? '',
+      )
+    } catch {
+      /* commit 不回 message_id 也能靠 events 的默认游标拿到，不拦 */
+    }
+  } catch (error) {
+    if (signal?.aborted === true) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted', code: 'ABORTED' } } }
+      return
+    }
+    yield finishError(`remote/v1 commit 失败：${describeError(error)}`, 'REMOTE_TRANSPORT')
+    return
+  }
+
+  // ---- 3) 拉事件流 ----
+  const eventsUrl =
+    `${host}/api/remote/v1/chat_sessions/${sessionId}/events` +
+    (replyTo === '' ? '' : `?reply_to_message_id=${encodeURIComponent(replyTo)}`)
+
+  let response
+  try {
+    response = await fastFetch(eventsUrl, {
+      method: 'GET',
+      headers: { ...headers, accept: 'text/event-stream' },
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted === true) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted', code: 'ABORTED' } } }
+      return
+    }
+    yield finishError(`remote/v1 事件流失败：${describeError(error)}`, 'REMOTE_TRANSPORT')
+    return
+  }
+  if (!response.ok || !response.body) {
+    const detail = await response.text().catch(() => '')
+    yield finishError(`remote/v1 事件流 ${response.status}：${detail.slice(0, 200)}`, `REMOTE_${response.status}`)
+    return
+  }
+
+  // 事件体已经是 OpenAI chunk 形状（index / delta / finish_reason），
+  // 直接翻译，不用再过一遍 SOLO 的 output/token_usage 那套。
+  let nextIndex = 0
+  let textIndex = -1
+  let textAcc = ''
+  let reasoningIndex = -1
+  let reasoningAcc = ''
+  let usage
+  let finishReason = ''
+  const toolSlots = new Map()
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let eventData = ''
+
+  function* emitPayload(payload) {
+    const delta = payload?.delta ?? payload
+    if (delta === null || typeof delta !== 'object') return
+    const think = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : ''
+    const text = typeof delta.content === 'string' ? delta.content : ''
+    if (think !== '') {
+      if (reasoningIndex < 0) {
+        reasoningIndex = nextIndex++
+        yield { type: 'block-start', index: reasoningIndex, blockType: 'reasoning' }
+      }
+      reasoningAcc += think
+      yield { type: 'reasoning-delta', index: reasoningIndex, text: think }
+    }
+    if (text !== '') {
+      if (textIndex < 0) {
+        textIndex = nextIndex++
+        yield { type: 'block-start', index: textIndex, blockType: 'text' }
+      }
+      textAcc += text
+      yield { type: 'text-delta', index: textIndex, text }
+    }
+    for (const call of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) {
+      const key = call.index ?? call.id ?? toolSlots.size
+      let slot = toolSlots.get(key)
+      const piece = call.function?.arguments ?? ''
+      if (slot === undefined) {
+        slot = { index: nextIndex++, id: String(call.id ?? ''), name: '', args: '' }
+        toolSlots.set(key, slot)
+        yield { type: 'block-start', index: slot.index, blockType: 'tool-call' }
+      }
+      if (call.id) slot.id = String(call.id)
+      if (typeof call.function?.name === 'string' && call.function.name !== '') {
+        slot.name = call.function.name
+      }
+      if (piece !== '') {
+        slot.args += piece
+        yield { type: 'tool-call-delta', index: slot.index, id: slot.id, argumentsDelta: piece }
+      }
+    }
+    if (typeof payload?.finish_reason === 'string' && payload.finish_reason !== '') {
+      finishReason = payload.finish_reason
+    }
+    if (payload?.usage !== null && typeof payload?.usage === 'object') {
+      const promptTotal = Number(payload.usage.prompt_tokens ?? 0)
+      const output = Number(payload.usage.completion_tokens ?? 0)
+      usage = {
+        inputTokens: promptTotal,
+        outputTokens: output,
+        cacheReadTokens: 0,
+        totalTokens: promptTotal + output,
+      }
+    }
+  }
+
+  try {
+    while (true) {
+      let idleTimer
+      const idle = new Promise((_, reject) => {
+        idleTimer = setTimeout(
+          () => reject(new Error(`remote/v1 ${Math.round(TRAE_IDLE_TIMEOUT_MS / 1000)} 秒没有新数据`)),
+          TRAE_IDLE_TIMEOUT_MS,
+        )
+      })
+      let value
+      let done = false
+      try {
+        ;({ value, done } = await Promise.race([reader.read(), idle]))
+      } finally {
+        clearTimeout(idleTimer)
+      }
+      if (done === true) break
+      const decoded = decoder.decode(value, { stream: true })
+      buffer += decoded
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const raw of lines) {
+        const line = raw.replace(/\r$/, '')
+        if (line === '') {
+          if (eventData !== '') {
+            try {
+              yield* emitPayload(JSON.parse(eventData))
+            } catch {
+              /* 半截帧，丢掉 */
+            }
+            eventData = ''
+          }
+          continue
+        }
+        if (line.startsWith('data:')) {
+          const chunk = line.slice(5)
+          const piece = chunk.startsWith(' ') ? chunk.slice(1) : chunk
+          if (piece !== '[DONE]') eventData = eventData === '' ? piece : `${eventData}\n${piece}`
+        }
+      }
+    }
+    if (eventData !== '') {
+      try {
+        yield* emitPayload(JSON.parse(eventData))
+      } catch {
+        /* 尾部半截帧 */
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted === true) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'request aborted', code: 'ABORTED' } } }
+      return
+    }
+    yield finishError(`remote/v1 事件流中断：${describeError(error)}`, 'REMOTE_STREAM')
+    return
+  } finally {
+    try {
+      await reader.cancel()
+    } catch {
+      /* 已结束 */
+    }
+  }
+
+  if (reasoningIndex >= 0) {
+    yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoningAcc } }
+  }
+  if (textIndex >= 0) {
+    yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textAcc } }
+  }
+  for (const slot of toolSlots.values()) {
+    yield {
+      type: 'block-end',
+      index: slot.index,
+      block: { type: 'tool-call', id: slot.id, name: slot.name, arguments: slot.args === '' ? '{}' : slot.args },
+    }
+  }
+  yield { type: 'finish', reason: { kind: 'stop', usage } }
+}
+
 /** 一轮 TRAE 对话：发请求并把 SOLO 的 SSE 转成内核 chunk。 */
 async function* runTraeChat({ options, channel, model, cred, signal, trace, ctx }) {
   const token = cred.access_token
@@ -10312,11 +10756,17 @@ async function* runTraeChat({ options, channel, model, cred, signal, trace, ctx 
     messages.unshift({ role: 'system', content: [{ type: 'text', text: options.system.trim() }] })
   }
 
+  // 模型名是信任边界（会被原样写进出站 JSON）：形状不合法就回落默认，
+  // 否则上游会以 4001 param is invalid 拒绝，看着像「模型不存在」。
+  const safeModel = TRAE_MODEL_ID_RE.test(String(model ?? '')) ? String(model) : TRAE_DEFAULT_MODEL
   const body = {
-    model,
+    model: safeModel,
     // SOLO 用 config_name 认模型，model 字段同时给一份。
-    config_name: model,
+    config_name: safeModel,
     function: TRAE_FUNCTION,
+    // APK 的 soloChat 在发请求前补 session_id（缺失时随机 UUID），上游用它串多轮
+    // 上下文与计费归属。缺了也能回话，但每次都是新会话。
+    session_id: randomUUID(),
     messages,
     stream: true,
     ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
@@ -10382,6 +10832,14 @@ async function* runTraeChat({ options, channel, model, cred, signal, trace, ctx 
       body: detail.slice(0, 600),
       credential: credentialShape(cred),
     })
+    // solo 直连被拒（4001 / 5xx / 空 body）时先别急着报错：
+    // APK 在这种情况下会回落到 remote/v1 的 web 版会话协议，多数时候还能通。
+    const fallbackText = lastUserText(messages)
+    if (fallbackText !== '') {
+      trace?.raw(`solo http ${response.status} → 回退 remote/v1`)
+      yield* runTraeRemoteChat({ channel, model: safeModel, cred, userText: fallbackText, signal, trace })
+      return
+    }
     yield finishError(`上游 ${response.status}：${detail.slice(0, 300)}`, `HTTP_${response.status}`)
     return
   }
@@ -10542,6 +11000,16 @@ async function* runTraeChat({ options, channel, model, cred, signal, trace, ctx 
     })
     const errCode = Number(error?.traeCode) || 0
     const errText = String(error?.message ?? error)
+    // 一个 chunk 都没吐出来就挂了：同样是 solo 通道的问题，回退 remote/v1 再试一次。
+    // 已经吐出内容的不回退（会让客户端看到重复的半截回答）。
+    if (textAcc === '' && reasoningAcc === '' && toolSlots.size === 0 && signal?.aborted !== true) {
+      const fallbackText = lastUserText(messages)
+      if (fallbackText !== '') {
+        trace?.raw('solo 流零输出中断 → 回退 remote/v1')
+        yield* runTraeRemoteChat({ channel, model: safeModel, cred, userText: fallbackText, signal, trace })
+        return
+      }
+    }
     // TRAE 额度用尽的 SSE 错误帧是 code 4008「Your requests have exceeded the quota.」。
     // 之前一律归成 STREAM，不在 RETRYABLE 里，额度用尽也不会换号，直接报错结束。
     // 识别出来归成 QUOTA_EXCEEDED，才能触发失败换账号重试。

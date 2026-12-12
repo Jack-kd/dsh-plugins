@@ -2,13 +2,16 @@
 # -*- coding: utf-8 -*-
 # TRAE 多账号每日签到。读取 trae_accounts.json，逐个账号执行签到，并把结果回写为 sign_logs.json。
 import base64
+import hashlib
 import json
 import os
+import struct
 import random
 import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 CHECKIN_HOST = "https://api.trae.cn"
 AUTH_HOST = "https://api.trae.com.cn"
@@ -17,7 +20,12 @@ CLIENT_SECRET = "-"
 DEVICE_BRAND = "83DG"
 DEVICE_TYPE = "windows"
 OS_VERSION = "Windows 11 Pro"
-IDE_VERSION = "0.1.52"
+# TraeAuthApi.IDE_VERSION —— 换票 UA 与登录链接共用
+IDE_VERSION = "0.1.43"
+# ug() 通道（额度/签到/领取）的 VSCode 伪装版本，和 IDE_VERSION 是两回事，别统一
+UG_MARKET_CLIENT = "VSCode 1.107.1"
+UG_APP_VERSION = "0.1.45"
+UG_USER_AGENT = "VSCode 1.107.1 (TRAE SOLO CN)"
 ACCOUNTS_FILE = "trae_accounts.json"
 LOG_FILE = "sign_logs.json"
 REMOTE_LOG_FILE = "scripts/sign_logs.json"
@@ -193,6 +201,47 @@ def _generate_device_id():
     return str(100000000000000 + random.randrange(0, 900000000000000))
 
 
+def seeded_stream(uid, salt, nbytes):
+    """
+    TraeUpstream.seededStream 的等价实现：SHA256("<salt>:<uid>" || int32BE(counter))
+    反复取字节直到够 nbytes。上游的设备指纹是**确定性**的 —— 同一个 uid 必须
+    永远得到同一套 ID，随机生成会被当成新设备。
+    """
+    prefix = ("%s:%s" % (salt, uid)).encode("utf-8")
+    out = b""
+    counter = 0
+    while len(out) < nbytes:
+        out += hashlib.sha256(prefix + struct.pack(">I", counter)).digest()
+        counter += 1
+    return out[:nbytes]
+
+
+def device_id_for(uid):
+    """X-Device-Id：salt "devid" 取 16 字节，前 15 字节逐个 %10 → 15 位十进制。"""
+    if not uid:
+        return ""
+    raw = seeded_stream(uid, "devid", 16)
+    return "".join(str(b % 10) for b in raw[:15])
+
+
+def market_user_id_for(uid):
+    """X-Market-User-Id：salt "market" 取 16 字节，改成 UUID v4 形态。"""
+    if not uid:
+        return ""
+    raw = bytearray(seeded_stream(uid, "market", 16))
+    raw[6] = (raw[6] & 0x0F) | 0x40
+    raw[8] = (raw[8] & 0x3F) | 0x80
+    h = raw.hex()
+    return "%s-%s-%s-%s-%s" % (h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
+
+
+def session_id_for(uid):
+    """Vscode-Sessionid：salt "sess" 取 32 字节 → 64 位小写 hex。"""
+    if not uid:
+        return ""
+    return seeded_stream(uid, "sess", 32).hex()
+
+
 def _is_valid_device_id(value):
     """
     device_id 是否可用。
@@ -291,18 +340,35 @@ def fetch_screen_name(access_token):
 
 
 def _checkin_headers(access_token, uid, device_id):
+    """
+    额度 / 签到 / 领取共用头，逐条对齐 TraeUpstream.ug()。
+
+    ug() 用的是 VSCode 伪装（VSCode 1.107.1 (TRAE SOLO CN) + X-Market-* +
+    X-Lscbd-* + App-Version 0.1.45），跟聊天通道那套 Trae/IDE 头完全是两个世界。
+    三个 ID 都从 uid 派生，缺失就用派生值补上。
+    """
+    device = device_id or device_id_for(uid)
     h = {
-        "Content-Type": "application/json", "Accept": "application/json",
-        "User-Agent": "Trae/" + IDE_VERSION,
         "Authorization": "Cloud-IDE-JWT " + access_token,
-        "X-User-Region": "CN", "x-device-brand": DEVICE_BRAND,
-        "x-device-type": DEVICE_TYPE, "x-os-version": OS_VERSION,
-        "x-app-version": IDE_VERSION,
+        "Accept": "*/*",
+        "Content-Type": "application/json",
+        "User-Agent": UG_USER_AGENT,
+        "X-Market-Client-Id": UG_MARKET_CLIENT,
+        "X-Market-User-Id": market_user_id_for(uid),
+        "X-Device-Id": device,
+        "Vscode-Sessionid": session_id_for(uid),
+        "X-Lgw-Req-Sdk-Type": "3",
+        "Package-Type": "stable_cn",
+        "X-Lscbd-Aid": "787976",
+        "X-Lscbd-Platform": "windows",
+        "App-Version": UG_APP_VERSION,
+        "X-Tt-Trace-Id": "00-" + uuid.uuid4().hex[:16] + "-01",
+        "X-Request-Id": str(uuid.uuid4()),
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "no-cors",
+        "Sec-Fetch-Site": "none",
+        "X-User-Region": "CN",
     }
-    if uid:
-        h["X-Uid"] = uid
-    if device_id:
-        h["x-device-id"] = device_id
     return h
 
 
@@ -327,16 +393,17 @@ def _attempt_checkin(access_token, uid, device_id):
         return "already", "今日已签到", credits_before
 
     code, obj, raw = checkin_claim(access_token, uid, device_id)
-    if _first(obj, "code") == 9074:
-        time.sleep(8)
-        code, obj, raw = checkin_claim(access_token, uid, device_id)
-
+    # 9074 = 服务端限流（"当前参与用户太多，请稍后再试"）。
+    # 已按需求移除退避重试：限流就直接记为 rate_limited，不再等待重试。
+    # （重试会换 token 再打 claim，只会加重限流，且把 Action 拖长 70 秒以上。）
     if _is_success(obj):
         return "success", "签到成功", credits_before
     if _is_auth_error(obj):
         return "auth_fail", "凭证已失效", credits_before
     if _is_checked_in(obj):
         return "already", "今日已签到", credits_before
+    if _first(obj, "code") == 9074:
+        return "rate_limited", "服务端限流(code=9074)：当前参与用户太多，稍后再试", credits_before
     return "fail", "失败(HTTP " + str(code) + "): " + raw[:200], credits_before
 
 
@@ -384,6 +451,8 @@ def sign_one(acc):
         status, desc, checkin_credits = _attempt_checkin(access_token, uid, device_id)
 
         # 首签失败或凭证失效且还有 refreshToken：很可能 accessToken 已过期，换新后重试一次
+        # 注意：rate_limited（服务端限流 9074）不在这个分支里 —— 换 token 解决不了限流，
+        # 反而会多打 ExchangeToken + claim 两次请求，继续加重限流。限流交给主循环延后补签。
         if status in ("fail", "auth_fail") and refresh_token:
             try:
                 access_token, refresh_token = exchange_token(refresh_token)
@@ -395,7 +464,40 @@ def sign_one(acc):
             except SystemExit:
                 pass  # 换 token 失败，保留首次结果
 
-        # 凭证失效（换 token 后仍认证失败）：明确提示重新登录，App 会显示登录态失效横幅。
+        # 换 token 后仍认证失败：可能是内存凭证已过期（App 可能已经用新凭证更新过仓库）。
+        # 从仓库重读一份该账号的最新凭证（token + device_id）再判定一次，避免旧凭证误报失效。
+        if status == "auth_fail":
+            try:
+                latest = fetch_latest_accounts()
+                if latest:
+                    for la in latest:
+                        if str(_pick(la, "uid", "user_id")) != str(uid):
+                            continue
+                        l_at = _decrypt_token(_pick(la, "access_token", "accessToken"))
+                        l_rt = _decrypt_token(_pick(la, "refresh_token", "refreshToken"))
+                        l_dev = _pick(la, "device_id", "deviceId") or _pick(la, "machine_id")
+                        if l_at and l_at != access_token:
+                            print("[日志] 检测到内存凭证可能过期，改用仓库最新凭证复核 "
+                                  + str(label) + "（device_id 变化: "
+                                  + str(l_dev)[:10] + "...）")
+                            status, desc, checkin_credits = _attempt_checkin(
+                                l_at, uid, l_dev or device_id)
+                            # 最新凭证有效：同步回内存对象，随 push_accounts 写回保持一致
+                            if status in ("success", "already"):
+                                access_token = l_at
+                                acc["accessToken"] = l_at
+                                acc["access_token"] = l_at
+                                if l_rt:
+                                    acc["refreshToken"] = l_rt
+                                    acc["refresh_token"] = l_rt
+                                if l_dev:
+                                    acc["deviceId"] = l_dev
+                                    acc["device_id"] = l_dev
+                        break
+            except Exception as e:
+                print("[日志] 重读最新凭证复核失败: " + str(e))
+
+        # 凭证失效（换 token + 重读最新凭证后仍认证失败）：明确提示重新登录，App 会显示登录态失效横幅。
         # 注意：sign_one 末尾会统一拼接 label，这里不要再加 label，避免"M: M:"重复
         if status == "auth_fail":
             status = "fail"
@@ -423,6 +525,33 @@ def sign_one(acc):
         return "fail", label + ": " + str(e)
     except Exception as e:
         return "fail", label + ": 异常 " + str(e)
+
+
+def fetch_latest_accounts():
+    """从仓库重新拉取 trae_accounts.json 的最新凭证（用 GITHUB_TOKEN）。
+
+    场景：脚本在某个签到时刻用的是内存里的账号对象，若此前 App 已在仓库里更新过
+    该账号的凭证（换新 token / 改 device_id），内存里这份可能是过期的。认证失败时
+    先重读一份最新凭证再判定，能避免把「旧凭证已失效」误判成「账号凭证失效」。
+    返回 (accounts_list, 是否成功)；失败返回 None。
+    """
+    try:
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
+        token = os.environ.get("GITHUB_TOKEN", "")
+        if not repo or "/" not in repo or not token:
+            return None
+        owner, reponame = repo.split("/", 1)
+        url = "https://api.github.com/repos/" + owner + "/" + reponame + "/contents/" + REMOTE_ACCOUNTS_FILE
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token,
+                                                    "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            obj = json.loads(resp.read().decode("utf-8", "replace"))
+        content = base64.b64decode(obj["content"]).decode("utf-8", "replace")
+        accs = json.loads(content)
+        return accs if isinstance(accs, list) else None
+    except Exception as e:
+        print("[日志] 重读云端最新账号失败: " + str(e))
+        return None
 
 
 def push_logs(entries):
@@ -608,28 +737,50 @@ def main():
 
     print("[信息] 共处理 " + str(len(accounts)) + " 个账号")
     original_content = json.dumps(accounts, ensure_ascii=False, sort_keys=True)
-    ok = 0
-    already = 0
-    fail = 0
     entries = []
-    now = int(time.time() * 1000)
-    for acc in accounts:
-        status, desc, earned = sign_one(acc)
-        print("[日志] " + desc)
+    entry_index = {}
+    rate_limited_keys = set()
+    source = "手动" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" else "自动"
+
+    def record(acc, status, desc, earned):
+        """写入（或覆盖）该账号的日志条目，返回 result 文案。补签时会覆盖第一轮的记录。"""
         label = acc.get("label", "账号")
         if status == "already":
             result = "已签到"
-            already += 1
         elif status == "success":
             result = "成功"
-            ok += 1
+        elif status == "rate_limited":
+            result = "限流"
         else:
             result = "失败"
-            fail += 1
-        source = "手动" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" else "自动"
-        entries.append({"time": now, "account": label, "uid": acc.get("uid", ""),
-                        "result": result, "detail": desc, "platform": "TRAE",
-                        "source": source, "earned": earned})
+        key = (label, str(acc.get("uid", "")))
+        entry = {"time": int(time.time() * 1000), "account": label, "uid": acc.get("uid", ""),
+                 "result": result, "detail": desc, "platform": "TRAE",
+                 "source": source, "earned": earned}
+        if key in entry_index:
+            entries[entry_index[key]] = entry
+        else:
+            entry_index[key] = len(entries)
+            entries.append(entry)
+        return result
+
+    for acc in accounts:
+        # 已按需求移除账号间的随机间隔（原为 12~20 秒，目的是躲开 9074 限流）。
+        # 既然限流不再重试，等待也失去意义，直接连续处理，Action 更快结束。
+        status, desc, earned = sign_one(acc)
+        print("[日志] " + desc)
+        if record(acc, status, desc, earned) == "限流":
+            rate_limited_keys.add((acc.get("label", "账号"), str(acc.get("uid", ""))))
+
+    # 已按需求移除「被限流账号等 75 秒补签一轮」的逻辑：
+    # 限流即记为该账号当天未领到，不再重试，也不影响其它账号。
+    if rate_limited_keys:
+        print("[日志] " + str(len(rate_limited_keys)) + " 个账号被服务端限流，本次不重试")
+
+    # 统一统计
+    ok = sum(1 for e in entries if e.get("result") == "成功")
+    already = sum(1 for e in entries if e.get("result") == "已签到")
+    fail = len(entries) - ok - already
 
     # 若纠正了 deviceId 或刷新了 token，把最新账号写回本地与 GitHub，供下次运行使用
     if json.dumps(accounts, ensure_ascii=False, sort_keys=True) != original_content:

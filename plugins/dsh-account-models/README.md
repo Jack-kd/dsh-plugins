@@ -1,4 +1,6 @@
-> **v0.7.2 更新**：修复豆包 / 中国移动云盘工具调用稳定性（对话模式、参数名、答非所问）；v0.7.1 起两渠道已支持 harness 工具调用
+> **v0.8.0 更新**：TRAE 接口全面对齐官方 APK 0.4.53——对话 `function` 改 `solo_work_remote`、模型清单改 `/api/ide/v1/get_detail_param`、积分/签到切到 ug() 的 VSCode 伪装头、solo 失败自动回退 remote/v1 三步会话
+> （`chat_sessions` → `commit` → `events`）。旧版 `solo_work_lite` / `batch_get_detail_param` / `0.1.52` 头已全部过期。
+> 上版 v0.7.2：修复豆包 / 中国移动云盘工具调用稳定性（对话模式、参数名、答非所问）；v0.7.1 起两渠道已支持 harness 工具调用
 > （file / glob / grep / bash 等）。私有 API 不提供原生 function calling，采用
 > 「工具清单注入系统提示词 + 解析模型输出的 `<<<TOOL_CALL>>>` 标记」来模拟，
 > 并在多轮里把 tool 结果转成文本喂回模型。无工具的普通对话不受影响。
@@ -32,13 +34,13 @@ DSH 内核的 `llm.registerAdapter` 是**结构化校验**（调 adapter 的方�
 **一条命令：**
 
 ```bash
-dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.2/dsh-account-models-plugin.tgz
+dsh plugin --profile web add https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.8.0/dsh-account-models-plugin.tgz
 ```
 
 **或者**：插件管理 →「添加插件」→ 粘贴下面地址，点安装：
 
 ```
-https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7.2/dsh-account-models-plugin.tgz
+https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.8.0/dsh-account-models-plugin.tgz
 ```
 
 > 升级需先卸载再装新版本（当前版本安装后不自动更新）。
@@ -69,7 +71,8 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7
 | ZCode（智谱） | `api.z.ai` | Anthropic 兼容 | **可直接用** |
 | Gemini Code Assist | `cloudcode-pa.googleapis.com` | streamGenerateContent | 需专用适配器 |
 
-「可直接用」的渠道：填上凭证就能发对话。TRAE 的 SOLO 协议已内置适配（`/api/agent/v3/llm_utils_chat` + 自定义 SSE）。
+「可直接用」的渠道：填上凭证就能发对话。TRAE 的 SOLO 协议已内置适配（`/api/agent/v3/llm_utils_chat` + 自定义 SSE）；
+solo 直连失败（4001 / 5xx / 零输出断流）时自动回退到 **remote/v1 三步会话**（`chat_sessions` → `commit` → `events`，`agent_type=solo_agent`、`scope=marscode-cn`），与官方 APK 行为一致。
 豆包走私有 `/chat/completion`：凭证是浏览器登录 doubao.com 后复制的完整 Cookie 串（粘贴到「粘贴凭证」，支持从剪贴板一键导入），
 中国移动云盘走私有 `chat/v2/add`：凭证是 `Basic base64(mobile:手机号:令牌)` 整串（用 TokenCatcher APK 登录云盘抓取，或手动从授权头复制）。上游无 messages 数组、模型是账号级切换，插件已内置适配与账号级串行锁；userId 自动用凭据换取。
 模型清单从首页 HTML 的 `modeSelectConfig.menu_item_list` 动态解析（18 个，跨天刷新），积分余额走 `get_credit_num_optional_tasks`。
@@ -172,7 +175,7 @@ https://github.com/Jack-kd/dsh-plugins/releases/download/dsh-account-models-v0.7
 
 | 渠道 | 拉取方式 |
 |---|---|
-| TRAE | `POST /api/ide/v1/batch_get_detail_param`（批量查询，自动滤掉下架/隐藏/非对话模型并去重） |
+| TRAE | `POST /api/ide/v1/get_detail_param`（不是 `batch_get_detail_param`；自动滤掉下架/隐藏/非对话模型并去重） |
 | LobsterAI | `GET /api/models/available`（带 `X-LobsterAI-Client-Capabilities` 与登录时的 keyfrom） |
 | 其余 | `GET <modelsPath>`，OpenAI / Anthropic 风格 |
 
