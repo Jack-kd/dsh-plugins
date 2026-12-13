@@ -12409,20 +12409,19 @@ const CLOUD_CHANNELS = {
     // 与 sign-app WorkBuddyAccountStore 双向兼容：对方读 camelCase，我们也在 camel 键
     // 上双写一份，避免软件读不到/读到旧值。脚本端 _g() 两种都认。
     camel: true,
-    // 国内/国际版共用 workbuddy_accounts.json，按 domain 分流，避免账号串台。
-    domainScope: 'cn',
+    // WorkBuddy 国内版：独立云端文件 workbuddy_accounts.json（有签到 workflow）。
   },
-  // WorkBuddy 国际版（workbuddy.ai）：与国内版共用 scripts/workbuddy_accounts.json，
-  // 靠 domain=www.workbuddy.ai 区分。国际版**没有签到接口**，所以 noCheckin=true：
-  // 只做凭证双向同步，不触发 workflow、不记签到日志。模型/登录插件里早已有
-  // （PRESETS.workbuddy，am-workbuddy），这里补的是云端账号同步这一环。
+  // WorkBuddy 国际版（workbuddy.ai）：独立云端文件 workbuddy-intl-accounts.json，
+  // 与国内版物理隔离——国内版签到脚本 refresh_token() 硬编码打 copilot.tencent.com，
+  // 共用文件会把国际版 token 用 CN 端点刷新、污染凭证。国际版**没有签到接口**，
+  // noCheckin=true：只做凭证双向同步，不触发 workflow。模型/登录早已支持
+  // （PRESETS.workbuddy，am-workbuddy）。与 sign-app 国际版渠道（buddyintl/8794）同文件。
   workbuddy: {
-    file: 'scripts/workbuddy_accounts.json',
+    file: 'scripts/workbuddy-intl-accounts.json',
     workflow: '.github/workflows/workbuddy-checkin.yml',
     label: 'WorkBuddy 国际版',
     logPlatform: 'WorkBuddyIntl',
     camel: true,
-    domainScope: 'intl',
     noCheckin: true,
   },
   // LobsterAI（有道）：与 sign-app 共用 scripts/lobsterai_accounts.json，明文凭证
@@ -12873,11 +12872,10 @@ function cloudEntryFromLocal(channelId, bag) {
       nickname,
     }
   }
-  // WorkBuddy 国内版 / 国际版：与 sign-app 共用同一个云端文件
-  // （scripts/workbuddy_accounts.json），靠 domain 分流。
-  // 格式必须与软件完全一致 —— 软件上传的是 camelCase（accessToken/refreshToken/uid/
-  // domain/enterpriseId/nickname/label），云端脚本 _g() snake 优先、camel 兜底，两种都认。
-  // 这里输出 snake + camel 双写，保证：插件推的软件能读，软件推的插件也能读。
+  // WorkBuddy 国内版 / 国际版：与 sign-app 各自的渠道共用对应的云端文件
+  // （国内 workbuddy_accounts.json / 国际 workbuddy-intl-accounts.json），两文件物理隔离。
+  // 格式与软件一致：软件上传 camelCase（accessToken/refreshToken/uid/domain/enterpriseId/
+  // nickname/label），国内版签到脚本 _g() snake 优先、camel 兜底。这里 snake + camel 双写。
   if (channelId === 'buddy' || channelId === 'workbuddy') {
     const access = cloudTextOf(bag, ['access_token', 'accessToken'])
     const refresh = cloudTextOf(bag, ['refresh_token', 'refreshToken'])
