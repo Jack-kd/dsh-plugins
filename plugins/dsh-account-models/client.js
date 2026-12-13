@@ -1940,6 +1940,8 @@ window.__ModuleLoader__.load({
       const channels = data?.channels ?? []
       // 参与云端同步的渠道（宿主给的，前端不自己写死 id）。
       const cloudChannelIds = Array.isArray(data?.cloud?.channels) ? data.cloud.channels : []
+      // 无签到接口的渠道（WorkBuddy 国际版）不显示「立即签到」按钮
+      const cloudNoCheckinIds = Array.isArray(data?.cloud?.noCheckinChannels) ? data.cloud.noCheckinChannels : []
       const cloudOn = data?.cloud?.configured === true
       // 预设渠道已在宿主首次启动时写进 store，这里只用于「补回被删掉的预设」。
       const presets = data?.presets ?? []
@@ -3025,7 +3027,7 @@ window.__ModuleLoader__.load({
                * 两个条件都得满足：这个渠道参与云端同步，且已经登录云端账号。
                * 没登录时它根本无从触发，显示出来只会让人点了报错。
                */
-              cloudOn && cloudChannelIds.includes(channel.id)
+              cloudOn && cloudChannelIds.includes(channel.id) && !cloudNoCheckinIds.includes(channel.id)
                 ? h(
                     'button',
                     {

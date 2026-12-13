@@ -12409,6 +12409,21 @@ const CLOUD_CHANNELS = {
     // 与 sign-app WorkBuddyAccountStore 双向兼容：对方读 camelCase，我们也在 camel 键
     // 上双写一份，避免软件读不到/读到旧值。脚本端 _g() 两种都认。
     camel: true,
+    // 国内/国际版共用 workbuddy_accounts.json，按 domain 分流，避免账号串台。
+    domainScope: 'cn',
+  },
+  // WorkBuddy 国际版（workbuddy.ai）：与国内版共用 scripts/workbuddy_accounts.json，
+  // 靠 domain=www.workbuddy.ai 区分。国际版**没有签到接口**，所以 noCheckin=true：
+  // 只做凭证双向同步，不触发 workflow、不记签到日志。模型/登录插件里早已有
+  // （PRESETS.workbuddy，am-workbuddy），这里补的是云端账号同步这一环。
+  workbuddy: {
+    file: 'scripts/workbuddy_accounts.json',
+    workflow: '.github/workflows/workbuddy-checkin.yml',
+    label: 'WorkBuddy 国际版',
+    logPlatform: 'WorkBuddyIntl',
+    camel: true,
+    domainScope: 'intl',
+    noCheckin: true,
   },
   // LobsterAI（有道）：与 sign-app 共用 scripts/lobsterai_accounts.json，明文凭证
   // （access_token / refresh_token / user_id / nickname / keyfrom / uuid / expires_at），
@@ -12514,6 +12529,9 @@ async function cloudStatusOf(store, ctx) {
     lastPush: meta.lastPush,
     lastError: meta.lastError,
     channels: Object.keys(CLOUD_CHANNELS),
+    // 无签到接口的渠道（如 WorkBuddy 国际版）：参与云端同步但不触发 workflow，
+    // 客户端据此隐藏「立即签到」按钮。
+    noCheckinChannels: Object.keys(CLOUD_CHANNELS).filter(id => CLOUD_CHANNELS[id].noCheckin === true),
     checked: { ...meta.checked },
   }
 }
@@ -12743,6 +12761,27 @@ function cloudTextOf(entry, keys) {
 }
 
 /**
+ * WorkBuddy 国内/国际版共用 workbuddy_accounts.json，用 domain 分流。
+ * 返回 'intl'（workbuddy.ai）或 'cn'（其余，含空值 —— 空值按国内处理，
+ * 兼容历史条目）。推/拉/删三处都用它做隔离，避免两个渠道互相串账号。
+ */
+function workbuddyDomainScope(entry) {
+  const domain = cloudTextOf(entry, ['domain']).toLowerCase()
+  // 空 domain 是历史国内版条目（那时还没有国际版），归 cn 避免把老账号拉进国际版。
+  // 国际版条目一定带 workbuddy.ai 域（插件推送时补默认 www.workbuddy.ai）。
+  if (domain.includes('workbuddy.ai')) return 'intl'
+  if (domain === 'global') return 'intl'
+  return 'cn'
+}
+
+/** 某条云端记录是否属于该渠道（只对有关 domainScope 的渠道生效）。 */
+function cloudEntryInScope(channelId, entry) {
+  const cfg = cloudEntryOf(channelId)
+  if (!cfg || !cfg.domainScope) return true
+  return workbuddyDomainScope(entry) === cfg.domainScope
+}
+
+/**
  * 本地凭证 → 云端条目。
  *
  * 字段形状照抄 APK 的上传格式（两边写同一个文件，形状必须一致）：
@@ -12834,11 +12873,12 @@ function cloudEntryFromLocal(channelId, bag) {
       nickname,
     }
   }
-  // WorkBuddy-国内版：与 sign-app 共用同一个云端文件（scripts/workbuddy_accounts.json），
+  // WorkBuddy 国内版 / 国际版：与 sign-app 共用同一个云端文件
+  // （scripts/workbuddy_accounts.json），靠 domain 分流。
   // 格式必须与软件完全一致 —— 软件上传的是 camelCase（accessToken/refreshToken/uid/
   // domain/enterpriseId/nickname/label），云端脚本 _g() snake 优先、camel 兜底，两种都认。
-  // 这里输出 snake 为主、camel 双写，保证：插件推的软件能读，软件推的插件也能读。
-  if (channelId === 'buddy') {
+  // 这里输出 snake + camel 双写，保证：插件推的软件能读，软件推的插件也能读。
+  if (channelId === 'buddy' || channelId === 'workbuddy') {
     const access = cloudTextOf(bag, ['access_token', 'accessToken'])
     const refresh = cloudTextOf(bag, ['refresh_token', 'refreshToken'])
     let uid = cloudTextOf(bag, ['user_id', 'uid'])
@@ -12850,10 +12890,13 @@ function cloudEntryFromLocal(channelId, bag) {
         if (claims && typeof claims.sub === 'string' && claims.sub !== '') uid = claims.sub
       } catch { uid = '' }
     }
-    const domain = cloudTextOf(bag, ['domain']) || (channelId === 'buddy' ? 'www.codebuddy.cn' : 'www.workbuddy.ai')
+    // 国际版默认 domain=www.workbuddy.ai，国内版默认 www.codebuddy.cn。
+    // domain 决定云端签到脚本打哪个 host，也是国内/国际两渠道分流的唯一依据。
+    const defaultDomain = channelId === 'workbuddy' ? 'www.workbuddy.ai' : 'www.codebuddy.cn'
+    const domain = cloudTextOf(bag, ['domain']) || defaultDomain
     const enterpriseId = cloudTextOf(bag, ['enterprise_id', 'enterpriseId'])
     const nickname = cloudTextOf(bag, ['nickname', 'label'])
-    const label = cloudTextOf(bag, ['label', 'nickname']) || 'WorkBuddy-国内版'
+    const label = cloudTextOf(bag, ['label', 'nickname']) || (channelId === 'workbuddy' ? 'WorkBuddy 国际版' : 'WorkBuddy-国内版')
     return {
       label,
       accessToken: access,
@@ -12935,23 +12978,23 @@ function cloudCredentialFrom(channelId, entry) {
       phone: cloudTextOf(bag, ['phone']),
     }
   }
-  // WorkBuddy-国内版：云端 workbuddy_accounts.json 与 sign-app 共用。注意读键顺序：
-  // cloud 脚本 push_accounts 刷新 token 后只更新 camel 键（accessToken/refreshToken），
-  // snake 键会滞留旧值；而 sign-app 解析是 snake 优先 → 所以这里必须 **camel 优先**，
-  // 否则拉回来的可能是过期 token。另加 v1: 密文检测：sign-app 开了加密上传时
-  // token 形如 v1:…，插件解不开，直接丢弃该字段不落地（保留本地旧凭证）。
-  if (channelId === 'buddy') {
+  // WorkBuddy 国内版 / 国际版：云端 workbuddy_accounts.json 与 sign-app 共用。
+  // 注意读键顺序：脚本刷新 token 后只更新一种键（camel 或 snake 都可能，取决于版本），
+  // 另一种会滞留旧值。这里 camel 优先（历史约定），且加 v1: 密文检测：sign-app 开了
+  // 加密上传时 token 形如 v1:…，插件解不开，直接丢弃该字段（保留本地旧凭证）。
+  if (channelId === 'buddy' || channelId === 'workbuddy') {
     const access = cloudTextOf(bag, ['accessToken', 'access_token'])
     const refresh = cloudTextOf(bag, ['refreshToken', 'refresh_token'])
     const uid = cloudTextOf(bag, ['uid', 'user_id'])
     const pick = v => (typeof v === 'string' && v.startsWith('v1:') ? '' : v)
+    const defaultDomain = channelId === 'workbuddy' ? 'www.workbuddy.ai' : 'www.codebuddy.cn'
     const out = {
       access_token: pick(access),
       refresh_token: pick(refresh),
       user_id: uid,
       // 后端 serialize 成 JSON 时不需要这些，但保留给 identityOf 用 uid 字段
       uid,
-      domain: cloudTextOf(bag, ['domain']) || 'www.codebuddy.cn',
+      domain: cloudTextOf(bag, ['domain']) || defaultDomain,
       enterprise_id: cloudTextOf(bag, ['enterpriseId', 'enterprise_id']),
       nickname: cloudTextOf(bag, ['nickname', 'label']),
     }
@@ -13093,6 +13136,9 @@ async function cloudPullChannel(store, ctx, logger, channelId) {
   const out = { ...empty }
   let dirty = false
   for (const raw of list) {
+    // WorkBuddy 国内/国际共用 workbuddy_accounts.json：只拉属于本 scope 的条目，
+    // 否则国际版会把国内账号全拉进来（串台）。
+    if (!cloudEntryInScope(channelId, raw)) continue
     const uid = cloudUidOf(raw)
     if (uid === '') {
       out.failed += 1
@@ -13188,6 +13234,8 @@ async function cloudPullChannel(store, ctx, logger, channelId) {
   // 账号一律保留，避免误删还没上传或凭证损坏的账号。
   const cloudUids = new Set()
   for (const raw of list) {
+    // 删除同步同样按 scope 隔离：国际版只认国际版条目，别把国内账号误删。
+    if (!cloudEntryInScope(channelId, raw)) continue
     const u = cloudUidOf(raw)
     if (u !== '') cloudUids.add(u)
   }
@@ -13556,6 +13604,9 @@ async function cloudDispatchWorkflow(store, ctx, logger, channelId, opts) {
   const waitCompletion = opts?.waitCompletion === true
   const entryCfg = cloudEntryOf(channelId)
   if (!entryCfg) return { ok: false, error: '这个渠道不参与云端同步' }
+  if (entryCfg.noCheckin === true) {
+    return { ok: false, error: `${entryCfg.label} 没有签到接口，无需云端签到` }
+  }
   const meta = cloudMetaOf(store)
   const token = await cloudTokenOf(ctx)
   if (token === '' || meta.owner === '' || meta.repo === '') {
